@@ -30,3 +30,4 @@ main { flex:1; min-width:0; display:flex; }
 .log { padding-left:18px; margin:4px 0; } .muted { color:var(--muted); font-size:12.5px; }
 .soon { max-width:640px; margin:60px auto; padding:0 20px; } .soon .big { font-size:48px; } .soon li { margin:4px 0; }
 @media (max-width: 900px) { body { flex-direction:column; } .nav { width:auto; } .work { flex-direction:column; } .panel { width:auto; } .viewer { min-height:60vh; } }
+.nav-foot a { color: var(--muted); }
