@@ -1,5 +1,6 @@
 import { store, printerOptions } from '../state';
 import { PURPOSES, recommend, type Needs } from './advisor';
+import { nozzleAdvice, NOZZLE_RULES } from './data';
 
 const needs: Needs = { purpose: 'deko', maxTemp: 35, load: 0, impact: 0, outdoor: false, flexible: false, looks: 3, chemicals: false, budget: 40, hasHardenedNozzle: false };
 const LV = ['keine', 'gering', 'mittel', 'hoch'];
@@ -40,12 +41,19 @@ export function mountFilament(root: HTMLElement, goPurpose: () => void) {
           ${r.fit !== 'no' && i < 4 ? `<details ${r.fit === 'top' ? 'open' : ''}><summary>Details und Druckwerte</summary>
             <div class="det">
               ${r.mat.nozzle ? `<div><b>Düse</b> ${r.mat.nozzle[0]}–${r.mat.nozzle[1]} °C · <b>Bett</b> ${r.mat.bed![0]}–${r.mat.bed![1]} °C · <b>Gehäuse</b> ${r.mat.needsEnclosure ? 'nötig' : 'nicht nötig'}${r.mat.dryHours ? ` · <b>Trocknen</b> ${r.mat.dryHours}` : ''}</div>` : ''}
+              ${(() => { const n = nozzleAdvice(r.mat, pr); return n ? `<div class="nozzle"><b>🔩 Düse</b> ${n.sizes} · am besten <b>${n.best}</b> · ${n.material}<div class="muted">${n.why}</div></div>` : ''; })()}
               <div class="cols"><div><b>Vorteile</b><ul>${r.mat.pros.map((x) => `<li>${x}</li>`).join('')}</ul></div>
               <div><b>Nachteile</b><ul>${r.mat.cons.map((x) => `<li>${x}</li>`).join('')}</ul></div>
               <div><b>Tipps für deinen ${pr.name}</b><ul>${r.mat.tips.map((x) => `<li>${x}</li>`).join('')}</ul></div></div>
               <button class="btn primary" data-use="${r.mat.id}">Mit diesem Material optimieren →</button>
             </div></details>` : ''}
         </div>`).join('')}</div>
+      ${pr.type === 'FDM' ? `<details class="rec"><summary><b>🔩 Düsen-Ratgeber: welche Größe, welches Material?</b></summary>
+        <table class="stats"><tr><th>Düse</th><th>Schichthöhe</th><th>Wofür</th><th>Hinweis</th></tr>${NOZZLE_RULES.map((n) => `<tr><td>${n.d}</td><td>${n.layer}</td><td>${n.use}</td><td class="muted">${n.note}</td></tr>`).join('')}</table>
+        <ul class="why"><li>✓ Faustregel: Schichthöhe höchstens ¾ der Düse, Linienbreite 100–120 % der Düse.</li>
+        <li>✓ CF-, GF-, Glow-in-the-dark- und Metall-gefüllte Filamente sind abrasiv: gehärtete Düse und am besten 0,6 mm (0,6–1,0 mm).</li>
+        <li>✓ Gehärtete Düsen leiten Wärme schlechter – Temperatur 5–10 °C höher einstellen und Max. Volumenfluss leicht senken.</li>
+        <li>✓ Nach dem Düsenwechsel im Slicer die passende Düse wählen und Flussdynamik/Pressure Advance neu kalibrieren.</li></ul></details>` : ''}
       <p class="muted">Werte sind typische Herstellerangaben und schwanken je nach Marke. Preise sind Richtwerte.</p>
     </div></div>`;
     const q = <T extends HTMLElement>(s: string) => root.querySelector(s) as T;

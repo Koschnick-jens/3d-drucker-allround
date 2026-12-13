@@ -1,5 +1,5 @@
 import type { Printer } from '../printers';
-import type { Material } from '../filament/data';
+import { nozzleAdvice, type Material } from '../filament/data';
 import type { OrientCandidate, Use } from './orient';
 import type { MeshReport } from '../mesh/types';
 
@@ -64,6 +64,8 @@ export function recommendSettings(use: Use, printer: Printer, mat: Material | un
 
   if (mat?.needsEnclosure) add('Filament', 'Gehäuse', 'geschlossen, Lüfter 0–20 %', `${mat.name} verzieht sich bei Zugluft – Haube/Tür zu lassen.`);
   if (mat && !mat.needsEnclosure && mat.id.startsWith('pla')) add('Filament', 'Gehäuse', 'Deckel/Tür leicht öffnen', 'PLA mag keinen Hitzestau – sonst Verstopfung im Extruder (häufig bei P1S und K1 Max).');
+  const nz = mat ? nozzleAdvice(mat, printer) : null;
+  if (nz && printer.type === 'FDM') add('Filament', 'Düse', `${nz.best}, ${nz.material}`, nz.why);
   if (mat?.dryHours) add('Filament', 'Trocknen', mat.dryHours, 'Feuchtes Filament gibt Blasen, Fäden und schwache Schichten.');
   return s;
 }

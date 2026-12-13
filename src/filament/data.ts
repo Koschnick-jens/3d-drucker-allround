@@ -91,3 +91,26 @@ export const MATERIALS: Material[] = [
     cons: ['Schwierig zu stützen, oft mit Standard-Resin gemischt'],
     tips: ['Dickere Stützen, langsame Hubgeschwindigkeit'] },
 ];
+
+/** Düsenempfehlung je Material (Größe und Düsenmaterial). */
+export interface NozzleAdvice { sizes: string; best: string; material: string; why: string }
+export function nozzleAdvice(m: Material, printer?: { id: string; hardenedNozzleStock?: boolean }): NozzleAdvice | null {
+  if (m.kind !== 'FDM') return null;
+  const big = printer?.id === 'p1s' || printer?.id === 'k1max' ? '0,8 mm ist bei P1S und K1 Max die größte Düse vom Hersteller. 1,0 mm nur mit High-Flow-Hotend am Eigenbau.' : '0,8–1,0 mm nur mit High-Flow-Hotend und kräftigem Extruder.';
+  if (m.abrasive) return {
+    sizes: '0,6–1,0 mm', best: m.id === 'pa-cf' ? '0,6 mm (bei großen Teilen 0,8 mm)' : '0,6 mm',
+    material: 'gehärteter Stahl (oder Hartmetall/Rubin)',
+    why: `Kohle-/Glasfasern schleifen Messing und Edelstahl in wenigen hundert Gramm aus und verstopfen enge Düsen. Ab 0,6 mm laufen die Fasern sauber durch, Teile werden fester und der Druck schneller. 0,4 mm gehärtet geht für PLA-CF/PETG-CF, verstopft aber eher. ${big} Gehärtete Düsen leiten Wärme schlechter: Temperatur um 5–10 °C anheben.${printer?.id === 'p1s' && !printer.hardenedNozzleStock ? ' Dein P1S hat ab Werk Edelstahl, also erst umrüsten.' : printer?.hardenedNozzleStock ? ' Dein Drucker hat ab Werk eine gehärtete Düse.' : ''}` };
+  if (m.id === 'tpu') return { sizes: '0,4–0,6 mm', best: '0,4 mm', material: 'Messing oder Edelstahl', why: 'Weiches Filament knickt bei hohem Gegendruck aus. Keine 0,2-mm-Düse, langsam drucken (≈ 3–4 mm³/s).' };
+  if (m.id === 'pla-silk') return { sizes: '0,4 mm', best: '0,4 mm', material: 'Messing oder Edelstahl', why: 'Für vollen Glanz feine Linien und langsame Außenwände. Größere Düsen machen die Oberfläche matter.' };
+  return { sizes: '0,2–0,8 mm', best: '0,4 mm (0,6 mm für Funktionsteile)', material: 'Messing, Edelstahl oder gehärtet',
+    why: `0,2 mm für feine Details und Miniaturen, 0,4 mm als Allrounder, 0,6 mm für stabile Funktionsteile und doppelt so schnelle Drucke. ${big}` };
+}
+/** Faustregeln je Düsengröße für Schichthöhe und Linienbreite. */
+export const NOZZLE_RULES = [
+  { d: '0,2 mm', layer: '0,06–0,14 mm', use: 'Miniaturen, feine Schrift', note: 'Langsam, verstopft leicht, nicht für CF/GF.' },
+  { d: '0,4 mm', layer: '0,08–0,28 mm', use: 'Allround', note: 'Standard ab Werk. CF/GF nur mit gehärteter Düse.' },
+  { d: '0,6 mm', layer: '0,18–0,42 mm', use: 'Funktionsteile, CF/GF-Filamente', note: 'Deutlich fester und schneller, Details etwas gröber.' },
+  { d: '0,8 mm', layer: '0,24–0,56 mm', use: 'Große, robuste Teile', note: 'Sehr schnell, braucht hohen Volumenfluss.' },
+  { d: '1,0 mm', layer: '0,3–0,7 mm', use: 'Sehr große Teile, Vasen', note: 'Nur mit High-Flow-Hotend, nicht ab Werk für P1S/K1 Max.' },
+];

@@ -78,3 +78,6 @@ details { margin-top:8px; } summary { cursor:pointer; color:var(--muted); } .det
 #page-generator .toolbar .chips { gap:4px; } #page-generator .chip { padding:5px 10px; font-size:13px; }
 .panel label.inline { margin:6px 0; } .panel label.inline b { min-width:110px; font-weight:500; } .panel label.inline input[type=number] { width:62px; background:#262c34; color:var(--text); border:1px solid #343c46; border-radius:6px; padding:3px 6px; }
 .panel label.inline input[type=range] { min-width:0; } .panel label.inline input[type=number] { width:56px; } .panel label.inline .muted { min-width:20px; }
+.nozzle { background:#20262d; border-left:3px solid #4b8fe8; border-radius:7px; padding:8px 10px; } .nozzle .muted { margin-top:4px; }
+details.rec summary { color:var(--text); } details.rec .stats th { text-align:left; color:var(--muted); font-weight:600; } details.rec .stats td { padding-right:10px; }
+details.rec .stats td:last-child { text-align:left; }
