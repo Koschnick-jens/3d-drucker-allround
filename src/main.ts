@@ -1,8 +1,11 @@
 import { Viewer } from './viewer';
-import { PRINTERS } from './printers';
+
 import { MODULES } from './modules';
 import { issues } from './mesh/analyze';
 import type { IndexedMesh, MeshReport } from './mesh/types';
+import { store, printerOptions } from './state';
+import { mountPurpose } from './purpose/page';
+import { mountFilament } from './filament/page';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const fmt = (n: number, d = 0) => n.toLocaleString('de-DE', { maximumFractionDigits: d, minimumFractionDigits: d });
@@ -15,25 +18,33 @@ for (const m of MODULES) {
   a.innerHTML = `<span>${m.icon}</span>${m.title}${m.ready ? '' : '<em>bald</em>'}`;
   menu.appendChild(a);
 }
+const purpose = mountPurpose($('page-purpose'));
+const filament = mountFilament($('page-filament'), () => (location.hash = '#purpose'));
+let currentPage = '';
 function route() {
   const id = location.hash.slice(1) || 'repair';
   const mod = MODULES.find((m) => m.id === id) ?? MODULES[0];
+  currentPage = mod.id;
   menu.querySelectorAll('a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === '#' + mod.id));
-  $('page-repair').hidden = mod.id !== 'repair';
+  const pages = ['repair', 'purpose', 'filament'];
+  for (const p of pages) $('page-' + p).hidden = mod.id !== p;
   const soon = $('page-soon');
-  soon.hidden = mod.id === 'repair';
+  soon.hidden = pages.includes(mod.id);
+  if (mod.id === 'purpose') requestAnimationFrame(() => purpose.refresh());
+  if (mod.id === 'filament') filament.refresh();
+  if (mod.id === 'repair') { printerSel.innerHTML = printerOptions(store.printer.id); viewer.setPlate(store.printer.volume); renderPanel(); }
   if (!mod.ready) soon.innerHTML = `<div class="soon"><div class="big">${mod.icon}</div><h2>${mod.title}</h2><p>${mod.desc}</p><h4>Geplant</h4><ul>${mod.plan.map((p) => `<li>${p}</li>`).join('')}</ul><p class="muted">Dieses Modul ist in Arbeit.</p></div>`;
 }
 addEventListener('hashchange', route);
-route();
 
 // ---------- Drucker ----------
 const printerSel = $<HTMLSelectElement>('printer');
-printerSel.innerHTML = PRINTERS.map((p) => `<option value="${p.id}">${p.name} (${p.volume.join('×')} mm)</option>`).join('');
+printerSel.innerHTML = printerOptions(store.printer.id);
 const viewer = new Viewer($('viewer'));
-const printer = () => PRINTERS.find((p) => p.id === printerSel.value)!;
-printerSel.onchange = () => { viewer.setPlate(printer().volume); renderPanel(); };
+const printer = () => store.printer;
+printerSel.onchange = () => { store.setPrinter(printerSel.value); viewer.setPlate(printer().volume); renderPanel(); };
 viewer.setPlate(printer().volume);
+store.on(() => { if (currentPage === 'purpose') purpose.refresh(); });
 
 // ---------- Worker ----------
 const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
@@ -52,6 +63,7 @@ worker.onmessage = (ev) => {
   else if (d.type === 'loaded') {
     busy();
     objects = d.objects;
+    if (objects.length === 1) objects[0].name = fileName;
     current = 0; showFixed = false;
     const sel = $<HTMLSelectElement>('object');
     sel.hidden = objects.length < 2;
@@ -100,6 +112,8 @@ function update(recenter: boolean) {
   const o = objects[current];
   if (!o) return;
   const view = showFixed && o.fixed ? o.fixed : o;
+  const best = o.fixed ?? o;
+  if (store.model?.mesh !== best.mesh) store.setModel({ index: current, name: o.name, mesh: best.mesh, report: best.report, repaired: !!o.fixed });
   viewer.show(view.mesh, view.report.problemLines, view.report.flippedTris, recenter);
   ($('btn-repair') as HTMLButtonElement).disabled = false;
   ($('btn-view') as HTMLButtonElement).disabled = !o.fixed;
@@ -141,3 +155,5 @@ function renderPanel() {
   }
   $('panel').innerHTML = html;
 }
+
+route();

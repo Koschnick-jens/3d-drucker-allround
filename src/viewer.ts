@@ -55,7 +55,7 @@ export class Viewer {
     this.plate.add(box);
   }
 
-  show(mesh: IndexedMesh, problemLines?: Float32Array, flippedTris?: Uint32Array, recenter = true) {
+  show(mesh: IndexedMesh, problemLines?: Float32Array, flippedTris?: Uint32Array, recenter = true, blueTris?: Uint32Array) {
     this.model.clear();
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3));
@@ -68,6 +68,7 @@ export class Viewer {
     ng.computeVertexNormals();
     const colors = new Float32Array(ng.attributes.position.count * 3).fill(0.85);
     for (let i = 0; i < colors.length; i += 3) { colors[i] = 0.85; colors[i + 1] = 0.66; colors[i + 2] = 0.25; }
+    if (blueTris) for (const t of blueTris) for (let k = 0; k < 3; k++) colors.set([0.25, 0.55, 0.95], (t * 3 + k) * 3);
     if (flippedTris) for (const t of flippedTris) for (let k = 0; k < 3; k++) colors.set([0.9, 0.15, 0.15], (t * 3 + k) * 3);
     ng.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     const m = new THREE.Mesh(ng, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.1, side: THREE.DoubleSide }));
