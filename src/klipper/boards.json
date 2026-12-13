@@ -1,0 +1,1087 @@
+{
+ "generic-bigtreetech-manta-m5p": {
+  "drivers": [
+   {
+    "step": "PC8",
+    "dir": "!PC9",
+    "enable": "!PA15",
+    "endstop": "^PD3",
+    "uart": "PD9"
+   },
+   {
+    "step": "PA10",
+    "dir": "!PA14",
+    "enable": "!PA13",
+    "endstop": "^PD2",
+    "uart": "PD8"
+   },
+   {
+    "step": "PC6",
+    "dir": "PC7",
+    "enable": "!PA9",
+    "endstop": "^PC3",
+    "uart": "PB10"
+   },
+   {
+    "step": "PB12",
+    "dir": "!PB11",
+    "enable": "!PA8",
+    "uart": "PB2"
+   },
+   {
+    "step": "PB0",
+    "dir": "PB1",
+    "enable": "!PC4",
+    "uart": "PA6"
+   }
+  ],
+  "heaters": [
+   {
+    "pin": "PC5",
+    "sensor": "PA4"
+   },
+   {
+    "pin": "PA7",
+    "sensor": "PA2"
+   }
+  ],
+  "bed": {
+   "pin": "PA5",
+   "sensor": "PA0"
+  },
+  "fans": [
+   "PA4",
+   "PA3",
+   "RPI:gpio26"
+  ],
+  "probe": {
+   "sensor": "PC13",
+   "control": "PC15"
+  },
+  "serial": "/dev/serial/by-id/usb-Klipper_Klipper_firmware_12345-if00",
+  "spiSoft": null,
+  "spiCs": [
+   {
+    "cs": "PD9",
+    "bus": "spi2"
+   },
+   {
+    "cs": "PD8",
+    "bus": "spi2"
+   },
+   {
+    "cs": "PB10",
+    "bus": "spi2"
+   },
+   {
+    "cs": "PB2",
+    "bus": "spi2"
+   },
+   {
+    "cs": "PA6",
+    "bus": "spi2"
+   }
+  ]
+ },
+ "generic-bigtreetech-manta-m8p-v1.1": {
+  "drivers": [
+   {
+    "step": "PE2",
+    "dir": "PB4",
+    "enable": "!PC11",
+    "endstop": "^PF3",
+    "uart": "PC10"
+   },
+   {
+    "step": "PF12",
+    "dir": "PF11",
+    "enable": "!PB3",
+    "endstop": "^PF4",
+    "uart": "PF13"
+   },
+   {
+    "step": "PD7",
+    "dir": "!PD6",
+    "enable": "!PF10",
+    "endstop": "^PF5",
+    "uart": "PF9"
+   },
+   {
+    "step": "PD3",
+    "dir": "PD2",
+    "enable": "!PD5",
+    "endstop": "PC0",
+    "uart": "PD4"
+   },
+   {
+    "step": "PC9",
+    "dir": "PC8",
+    "enable": "!PD1",
+    "uart": "PD0"
+   },
+   {
+    "step": "PA10",
+    "dir": "PA14",
+    "enable": "!PA15",
+    "uart": "PF8"
+   },
+   {
+    "step": "PD11",
+    "dir": "PD9",
+    "enable": "!PD15",
+    "uart": "PD14"
+   },
+   {
+    "step": "PD8",
+    "dir": "PC6",
+    "enable": "!PC7",
+    "uart": "PD10"
+   }
+  ],
+  "heaters": [
+   {
+    "pin": "PE3",
+    "sensor": "PA1"
+   },
+   {
+    "pin": "PB5",
+    "sensor": "PA2"
+   },
+   {
+    "pin": "PB6",
+    "sensor": "PA3"
+   },
+   {
+    "pin": "PE1",
+    "sensor": "PA4"
+   }
+  ],
+  "bed": {
+   "pin": "PB7",
+   "sensor": "PA0"
+  },
+  "fans": [
+   "PE6",
+   "PE0",
+   "PC12",
+   "PE5",
+   "PE4",
+   "PB8",
+   "PB9",
+   "RPI:gpio26"
+  ],
+  "probe": {
+   "sensor": "PB2",
+   "control": "PB1"
+  },
+  "serial": "/dev/serial/by-id/usb-Klipper_Klipper_firmware_12345-if00",
+  "spiSoft": null,
+  "spiCs": [
+   {
+    "cs": "PC10",
+    "bus": "spi1"
+   },
+   {
+    "cs": "PF13",
+    "bus": "spi1"
+   },
+   {
+    "cs": "PF9",
+    "bus": "spi1"
+   },
+   {
+    "cs": "PD4",
+    "bus": "spi1"
+   },
+   {
+    "cs": "PD0",
+    "bus": "spi1"
+   },
+   {
+    "cs": "PF8",
+    "bus": "spi1"
+   },
+   {
+    "cs": "PD14",
+    "bus": "spi1"
+   },
+   {
+    "cs": "PD10",
+    "bus": "spi1"
+   }
+  ]
+ },
+ "generic-bigtreetech-octopus-max-ez": {
+  "drivers": [
+   {
+    "step": "PC13",
+    "dir": "PC14",
+    "enable": "!PE6",
+    "endstop": "PF0",
+    "uart": "PG14"
+   },
+   {
+    "step": "PE4",
+    "dir": "PE5",
+    "enable": "!PE3",
+    "endstop": "PF2",
+    "uart": "PG13"
+   },
+   {
+    "step": "PE1",
+    "dir": "PE0",
+    "enable": "!PE2",
+    "endstop": "PF4",
+    "uart": "PG12"
+   },
+   {
+    "step": "PB8",
+    "dir": "PB9",
+    "enable": "PB7",
+    "endstop": "PF3",
+    "uart": "PG11"
+   },
+   {
+    "step": "PB5",
+    "dir": "PB4",
+    "enable": "!PB6",
+    "uart": "PG10"
+   },
+   {
+    "step": "PG15",
+    "dir": "PB3",
+    "enable": "!PD5",
+    "uart": "PG9"
+   },
+   {
+    "step": "PD3",
+    "dir": "PD2",
+    "enable": "!PD4",
+    "uart": "PD7"
+   },
+   {
+    "step": "PA10",
+    "dir": "PA9",
+    "enable": "!PA15",
+    "uart": "PD6"
+   },
+   {
+    "step": "PA8",
+    "dir": "PC7",
+    "enable": "!PC9",
+    "uart": "PG8"
+   },
+   {
+    "step": "PG6",
+    "dir": "PC6",
+    "enable": "!PC8",
+    "uart": "PG7"
+   }
+  ],
+  "heaters": [
+   {
+    "pin": "PF6",
+    "sensor": "PB0"
+   },
+   {
+    "pin": "PA0",
+    "sensor": "PC5"
+   },
+   {
+    "pin": "PF9",
+    "sensor": "PC4"
+   },
+   {
+    "pin": "PF7",
+    "sensor": "PA7"
+   }
+  ],
+  "bed": {
+   "pin": "PF5",
+   "sensor": "PB1"
+  },
+  "fans": [
+   "PA6",
+   "PA5",
+   "PA4",
+   "PA3",
+   "PA1",
+   "PF8",
+   "PA2"
+  ],
+  "probe": {
+   "sensor": "^PB15",
+   "control": "PB14"
+  },
+  "serial": "/dev/serial/by-id/usb-Klipper_Klipper_firmware_12345-if00",
+  "spiSoft": null,
+  "spiCs": [
+   {
+    "cs": "PG14",
+    "bus": "spi4"
+   },
+   {
+    "cs": "PG13",
+    "bus": "spi4"
+   },
+   {
+    "cs": "PG12",
+    "bus": "spi4"
+   },
+   {
+    "cs": "PG11",
+    "bus": "spi4"
+   },
+   {
+    "cs": "PG10",
+    "bus": "spi4"
+   },
+   {
+    "cs": "PG9",
+    "bus": "spi4"
+   },
+   {
+    "cs": "PD7",
+    "bus": "spi4"
+   },
+   {
+    "cs": "PD6",
+    "bus": "spi4"
+   },
+   {
+    "cs": "PG8",
+    "bus": "spi4"
+   },
+   {
+    "cs": "PG7",
+    "bus": "spi4"
+   }
+  ]
+ },
+ "generic-bigtreetech-octopus-pro-v1.1": {
+  "drivers": [
+   {
+    "step": "PF13",
+    "dir": "PF12",
+    "enable": "!PF14",
+    "endstop": "PG6",
+    "uart": "PC4"
+   },
+   {
+    "step": "PG0",
+    "dir": "PG1",
+    "enable": "!PF15",
+    "endstop": "PG9",
+    "uart": "PD11"
+   },
+   {
+    "step": "PF11",
+    "dir": "PG3",
+    "enable": "!PG5",
+    "endstop": "PG10",
+    "uart": "PC6"
+   },
+   {
+    "step": "PG4",
+    "dir": "PC1",
+    "enable": "!PA2",
+    "endstop": "PG11",
+    "uart": "PC7"
+   },
+   {
+    "step": "PF9",
+    "dir": "PF10",
+    "enable": "!PG2",
+    "uart": "PF2"
+   },
+   {
+    "step": "PC13",
+    "dir": "PF0",
+    "enable": "!PF1",
+    "uart": "PE4"
+   },
+   {
+    "step": "PE2",
+    "dir": "PE3",
+    "enable": "!PD4",
+    "uart": "PE1"
+   },
+   {
+    "step": "PE6",
+    "dir": "PA14",
+    "enable": "!PE0",
+    "uart": "PD3"
+   }
+  ],
+  "heaters": [
+   {
+    "pin": "PA0",
+    "sensor": "PF4"
+   },
+   {
+    "pin": "PA3",
+    "sensor": "PF5"
+   },
+   {
+    "pin": "PB0",
+    "sensor": "PF6"
+   },
+   {
+    "pin": "PB11",
+    "sensor": "PF7"
+   }
+  ],
+  "bed": {
+   "pin": "PA1",
+   "sensor": "PF3"
+  },
+  "fans": [
+   "PA8",
+   "PE5",
+   "PD12",
+   "PD13",
+   "PD14",
+   "PD15"
+  ],
+  "probe": {
+   "sensor": "PB7",
+   "control": "PB6"
+  },
+  "serial": "/dev/serial/by-id/usb-Klipper_Klipper_firmware_12345-if00",
+  "mcu": "STM32H723",
+  "spiSoft": null,
+  "spiCs": [
+   {
+    "cs": "PC4",
+    "bus": "spi1"
+   },
+   {
+    "cs": "PD11",
+    "bus": "spi1"
+   },
+   {
+    "cs": "PC6",
+    "bus": "spi1"
+   },
+   {
+    "cs": "PC7",
+    "bus": "spi1"
+   },
+   {
+    "cs": "PF2",
+    "bus": "spi1"
+   },
+   {
+    "cs": "PE4",
+    "bus": "spi1"
+   },
+   {
+    "cs": "PE1",
+    "bus": "spi1"
+   },
+   {
+    "cs": "PD3",
+    "bus": "spi1"
+   }
+  ]
+ },
+ "generic-bigtreetech-octopus-v1.1": {
+  "drivers": [
+   {
+    "step": "PF13",
+    "dir": "PF12",
+    "enable": "!PF14",
+    "endstop": "PG6",
+    "uart": "PC4"
+   },
+   {
+    "step": "PG0",
+    "dir": "PG1",
+    "enable": "!PF15",
+    "endstop": "PG9",
+    "uart": "PD11"
+   },
+   {
+    "step": "PF11",
+    "dir": "PG3",
+    "enable": "!PG5",
+    "endstop": "PG10",
+    "uart": "PC6"
+   },
+   {
+    "step": "PG4",
+    "dir": "PC1",
+    "enable": "!PA0",
+    "endstop": "PG11",
+    "uart": "PC7"
+   },
+   {
+    "step": "PF9",
+    "dir": "PF10",
+    "enable": "!PG2",
+    "uart": "PF2"
+   },
+   {
+    "step": "PC13",
+    "dir": "PF0",
+    "enable": "!PF1",
+    "uart": "PE4"
+   },
+   {
+    "step": "PE2",
+    "dir": "PE3",
+    "enable": "!PD4",
+    "uart": "PE1"
+   },
+   {
+    "step": "PE6",
+    "dir": "PA14",
+    "enable": "!PE0",
+    "uart": "PD3"
+   }
+  ],
+  "heaters": [
+   {
+    "pin": "PA2",
+    "sensor": "PF4"
+   },
+   {
+    "pin": "PA3",
+    "sensor": "PF5"
+   },
+   {
+    "pin": "PB10",
+    "sensor": "PF6"
+   },
+   {
+    "pin": "PB11",
+    "sensor": "PF7"
+   }
+  ],
+  "bed": {
+   "pin": "PA1",
+   "sensor": "PF3"
+  },
+  "fans": [
+   "PA8",
+   "PE5",
+   "PD12",
+   "PD13",
+   "PD14",
+   "PD15"
+  ],
+  "probe": {
+   "sensor": "PB7",
+   "control": "PB6"
+  },
+  "serial": "/dev/serial/by-id/usb-Klipper_Klipper_firmware_12345-if00",
+  "spiSoft": null,
+  "spiCs": [
+   {
+    "cs": "PC4",
+    "bus": "spi1"
+   },
+   {
+    "cs": "PD11",
+    "bus": "spi1"
+   },
+   {
+    "cs": "PC6",
+    "bus": "spi1"
+   },
+   {
+    "cs": "PC7",
+    "bus": "spi1"
+   },
+   {
+    "cs": "PF2",
+    "bus": "spi1"
+   },
+   {
+    "cs": "PE4",
+    "bus": "spi1"
+   },
+   {
+    "cs": "PE1",
+    "bus": "spi1"
+   },
+   {
+    "cs": "PD3",
+    "bus": "spi1"
+   }
+  ]
+ },
+ "generic-bigtreetech-skr-3": {
+  "drivers": [
+   {
+    "step": "PD4",
+    "dir": "PD3",
+    "enable": "!PD6",
+    "endstop": "^PC1",
+    "uart": "PD5"
+   },
+   {
+    "step": "PA15",
+    "dir": "!PA8",
+    "enable": "!PD1",
+    "endstop": "^PC3",
+    "uart": "PD0"
+   },
+   {
+    "step": "PE2",
+    "dir": "PE3",
+    "enable": "!PE0",
+    "endstop": "^PC0",
+    "uart": "PE1"
+   },
+   {
+    "step": "PD15",
+    "dir": "PD14",
+    "enable": "!PC7",
+    "uart": "PC6"
+   },
+   {
+    "step": "PD11",
+    "dir": "PD10",
+    "enable": "!PD13",
+    "uart": "PD12"
+   }
+  ],
+  "heaters": [
+   {
+    "pin": "PB3",
+    "sensor": "PA2"
+   },
+   {
+    "pin": "PB4",
+    "sensor": "PA3"
+   }
+  ],
+  "bed": {
+   "pin": "PD7",
+   "sensor": "PA1"
+  },
+  "fans": [
+   "PB7",
+   "PB6",
+   "PB5"
+  ],
+  "probe": null,
+  "serial": "/dev/serial/by-id/usb-Klipper_Klipper_firmware_12345-if00",
+  "spiSoft": {
+   "sclk": "PE14",
+   "mosi": "PE13",
+   "miso": "PE15"
+  },
+  "spiCs": [
+   {
+    "cs": "PD5"
+   },
+   {
+    "cs": "PD0"
+   },
+   {
+    "cs": "PE1"
+   },
+   {
+    "cs": "PC6"
+   },
+   {
+    "cs": "PD12"
+   }
+  ]
+ },
+ "generic-bigtreetech-skr-mini-e3-v3.0": {
+  "drivers": [
+   {
+    "step": "PB13",
+    "dir": "!PB12",
+    "enable": "!PB14",
+    "endstop": "^PC0",
+    "uart": "PC11",
+    "tx": "PC10",
+    "addr": "0"
+   },
+   {
+    "step": "PB10",
+    "dir": "!PB2",
+    "enable": "!PB11",
+    "endstop": "^PC1",
+    "uart": "PC11",
+    "tx": "PC10",
+    "addr": "2"
+   },
+   {
+    "step": "PB0",
+    "dir": "PC5",
+    "enable": "!PB1",
+    "endstop": "^PC2",
+    "uart": "PC11",
+    "tx": "PC10",
+    "addr": "1"
+   },
+   {
+    "step": "PB3",
+    "dir": "!PB4",
+    "enable": "!PD1",
+    "uart": "PC11",
+    "tx": "PC10",
+    "addr": "3"
+   }
+  ],
+  "heaters": [
+   {
+    "pin": "PC8",
+    "sensor": "PA0"
+   }
+  ],
+  "bed": {
+   "pin": "PC9",
+   "sensor": "PC4"
+  },
+  "fans": [
+   "PC7",
+   "PB15",
+   "PC6"
+  ],
+  "probe": null,
+  "serial": "/dev/serial/by-id/usb-Klipper_Klipper_firmware_12345-if00",
+  "spiSoft": null,
+  "spiCs": []
+ },
+ "generic-bigtreetech-skr-pico-v1.0": {
+  "drivers": [
+   {
+    "step": "gpio11",
+    "dir": "!gpio10",
+    "enable": "!gpio12",
+    "endstop": "^gpio4",
+    "uart": "gpio9",
+    "tx": "gpio8",
+    "addr": "0"
+   },
+   {
+    "step": "gpio6",
+    "dir": "!gpio5",
+    "enable": "!gpio7",
+    "endstop": "^gpio3",
+    "uart": "gpio9",
+    "tx": "gpio8",
+    "addr": "2"
+   },
+   {
+    "step": "gpio19",
+    "dir": "gpio28",
+    "enable": "!gpio2",
+    "endstop": "^gpio25",
+    "uart": "gpio9",
+    "tx": "gpio8",
+    "addr": "1"
+   },
+   {
+    "step": "gpio14",
+    "dir": "!gpio13",
+    "enable": "!gpio15",
+    "uart": "gpio9",
+    "tx": "gpio8",
+    "addr": "3"
+   }
+  ],
+  "heaters": [
+   {
+    "pin": "gpio23",
+    "sensor": "gpio27"
+   }
+  ],
+  "bed": {
+   "pin": "gpio21",
+   "sensor": "gpio26"
+  },
+  "fans": [
+   "gpio17",
+   "gpio18",
+   "gpio20"
+  ],
+  "probe": {
+   "sensor": "gpio22",
+   "control": "gpio29"
+  },
+  "serial": "/dev/serial/by-id/usb-Klipper_Klipper_firmware_12345-if00",
+  "spiSoft": null,
+  "spiCs": []
+ },
+ "generic-bigtreetech-skr-v1.4": {
+  "drivers": [
+   {
+    "step": "P2.2",
+    "dir": "P2.6",
+    "enable": "!P2.1",
+    "endstop": "!P1.29",
+    "uart": "P1.10"
+   },
+   {
+    "step": "P0.19",
+    "dir": "P0.20",
+    "enable": "!P2.8",
+    "endstop": "!P1.28",
+    "uart": "P1.9"
+   },
+   {
+    "step": "P0.22",
+    "dir": "!P2.11",
+    "enable": "!P0.21",
+    "endstop": "!P1.27",
+    "uart": "P1.8"
+   },
+   {
+    "step": "P2.13",
+    "dir": "!P0.11",
+    "enable": "!P2.12",
+    "uart": "P1.4"
+   },
+   {
+    "step": "P1.15",
+    "dir": "P1.14",
+    "enable": "!P1.16",
+    "uart": "P1.1"
+   }
+  ],
+  "heaters": [
+   {
+    "pin": "P2.7",
+    "sensor": "P0.24"
+   },
+   {
+    "pin": "P2.4",
+    "sensor": "P0.23"
+   }
+  ],
+  "bed": {
+   "pin": "P2.5",
+   "sensor": "P0.25"
+  },
+  "fans": [
+   "P2.3"
+  ],
+  "probe": null,
+  "serial": "/dev/serial/by-id/usb-Klipper_Klipper_firmware_12345-if00",
+  "spiSoft": {
+   "sclk": "P0.4",
+   "mosi": "P1.17",
+   "miso": "P0.5"
+  },
+  "spiCs": [
+   {
+    "cs": "P1.10"
+   },
+   {
+    "cs": "P1.9"
+   },
+   {
+    "cs": "P1.8"
+   },
+   {
+    "cs": "P1.4"
+   },
+   {
+    "cs": "P1.1"
+   }
+  ]
+ },
+ "generic-fysetc-spider": {
+  "drivers": [
+   {
+    "step": "PE11",
+    "dir": "PE10",
+    "enable": "!PE9",
+    "endstop": "^PB14",
+    "uart": "PE7"
+   },
+   {
+    "step": "PD8",
+    "dir": "PB12",
+    "enable": "!PD9",
+    "endstop": "^PB13",
+    "uart": "PE15"
+   },
+   {
+    "step": "PD14",
+    "dir": "PD13",
+    "enable": "!PD15",
+    "endstop": "^PA0",
+    "uart": "PD10"
+   },
+   {
+    "step": "PD5",
+    "dir": "!PD6",
+    "enable": "!PD4",
+    "uart": "PD7"
+   },
+   {
+    "step": "PE6",
+    "dir": "!PC13",
+    "enable": "!PE5",
+    "uart": "PC14"
+   },
+   {
+    "step": "PE2",
+    "dir": "!PE4",
+    "enable": "!PE3",
+    "uart": "PC15"
+   },
+   {
+    "step": "PD12",
+    "dir": "PC4",
+    "enable": "!PE8",
+    "uart": "PA15"
+   },
+   {
+    "step": "PE1",
+    "dir": "!PE0",
+    "enable": "!PC5",
+    "uart": "PD11"
+   }
+  ],
+  "heaters": [
+   {
+    "pin": "PB15",
+    "sensor": "PC0"
+   },
+   {
+    "pin": "PC8",
+    "sensor": "PC1"
+   },
+   {
+    "pin": "PB3",
+    "sensor": "PC2"
+   }
+  ],
+  "bed": {
+   "pin": "PB4",
+   "sensor": "PC3"
+  },
+  "fans": [
+   "PB0",
+   "PB1",
+   "PB2"
+  ],
+  "probe": null,
+  "serial": "/dev/serial/by-id/usb-Klipper_Klipper_firmware_12345-if00",
+  "spiSoft": null,
+  "spiCs": [
+   {
+    "cs": "PE7",
+    "bus": "spi4"
+   },
+   {
+    "cs": "PE15",
+    "bus": "spi4"
+   },
+   {
+    "cs": "PD10",
+    "bus": "spi4"
+   },
+   {
+    "cs": "PD7",
+    "bus": "spi4"
+   },
+   {
+    "cs": "PC14",
+    "bus": "spi4"
+   },
+   {
+    "cs": "PC15",
+    "bus": "spi4"
+   },
+   {
+    "cs": "PA15",
+    "bus": "spi4"
+   },
+   {
+    "cs": "PD11",
+    "bus": "spi4"
+   }
+  ]
+ },
+ "generic-mks-robin-nano-v3": {
+  "drivers": [
+   {
+    "step": "PE3",
+    "dir": "!PE2",
+    "enable": "!PE4",
+    "endstop": "PA15"
+   },
+   {
+    "step": "PE0",
+    "dir": "!PB9",
+    "enable": "!PE1",
+    "endstop": "!PD2"
+   },
+   {
+    "step": "PB5",
+    "dir": "PB4",
+    "enable": "!PB8",
+    "endstop": "!PC8"
+   },
+   {
+    "step": "PD6",
+    "dir": "!PD3",
+    "enable": "!PB3"
+   },
+   {
+    "step": "PD15",
+    "dir": "!PA1",
+    "enable": "!PA3"
+   }
+  ],
+  "heaters": [
+   {
+    "pin": "PE5",
+    "sensor": "PC1"
+   },
+   {
+    "pin": "PB0",
+    "sensor": "PA2"
+   }
+  ],
+  "bed": {
+   "pin": "PA0",
+   "sensor": "PC0"
+  },
+  "fans": [
+   "PB1"
+  ],
+  "probe": null,
+  "serial": "/dev/serial/by-id/usb-Klipper_stm32f407xx_000000000000000000000000-if00",
+  "mcu": "48KiB",
+  "spiSoft": null,
+  "spiCs": []
+ },
+ "sample-bigtreetech-ebb-canbus-v1.2": {
+  "drivers": [
+   {
+    "step": "EBBCan:PD0",
+    "dir": "!EBBCan:PD1",
+    "enable": "!EBBCan:PD2",
+    "uart": "EBBCan:PA15"
+   }
+  ],
+  "heaters": [
+   {
+    "pin": "EBBCan:PB13",
+    "sensor": "EBBCan:PA3"
+   }
+  ],
+  "bed": null,
+  "fans": [
+   "EBBCan:PA0",
+   "EBBCan:PA1"
+  ],
+  "probe": {
+   "sensor": "^EBBCan:PB8",
+   "control": "EBBCan:PB9"
+  },
+  "spiSoft": null,
+  "spiCs": []
+ }
+}

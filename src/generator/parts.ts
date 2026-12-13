@@ -1,0 +1,164 @@
+import type { ManifoldToplevel, Manifold, CrossSection as CS } from 'manifold-3d';
+import * as OT from 'opentype.js';
+type Font = OT.Font;
+// ESM-Build (Vite) hat benannte Exporte, der UMD-Build in Node nur default.
+const parseFont: typeof OT.parse = (OT as unknown as { parse?: typeof OT.parse }).parse ?? (OT as unknown as { default: typeof OT }).default.parse;
+
+export interface Param { key: string; label: string; min: number; max: number; step: number; def: number; unit?: string }
+export interface TextParam { key: string; label: string; def: string }
+export interface Gen {
+  id: string; name: string; icon: string; desc: string; tip: string;
+  params: Param[]; text?: TextParam[];
+  build: (w: ManifoldToplevel, p: Record<string, number>, t: Record<string, string>) => Promise<Manifold> | Manifold;
+}
+
+type V2 = [number, number];
+const rrect = (w: ManifoldToplevel, x: number, y: number, r: number): CS => {
+  const rr = Math.max(0.01, Math.min(r, x / 2 - 0.01, y / 2 - 0.01));
+  return w.CrossSection.square([x - 2 * rr, y - 2 * rr], true).offset(rr, 'Round', 2, 48);
+};
+const hole = (w: ManifoldToplevel, d: number, h: number) => w.Manifold.cylinder(h, d / 2, d / 2, 40);
+
+/** Evolventen-Zahnrad (Eingriffswinkel 20°). */
+export function gearProfile(m: number, z: number, clearance = 0.1): V2[] {
+  const a = (20 * Math.PI) / 180, inv = (x: number) => Math.tan(x) - x;
+  const rp = (m * z) / 2, rb = rp * Math.cos(a), ra = rp + m - clearance, rf = rp - 1.25 * m;
+  const psi = Math.PI / (2 * z) + inv(a) - clearance / rp / 2;
+  const th = (r: number) => Math.max(0.002, psi - inv(Math.acos(Math.min(1, rb / r))));
+  const rs = Math.max(rb, rf), N = 8, pts: V2[] = [];
+  const pol = (r: number, ang: number): V2 => [r * Math.cos(ang), r * Math.sin(ang)];
+  for (let k = 0; k < z; k++) {
+    const c = (2 * Math.PI * k) / z;
+    if (rf < rb) pts.push(pol(rf, c - th(rb)));
+    for (let i = 0; i <= N; i++) { const r = rs + ((ra - rs) * i) / N; pts.push(pol(r, c - th(r))); }
+    for (let i = N; i >= 0; i--) { const r = rs + ((ra - rs) * i) / N; pts.push(pol(r, c + th(r))); }
+    if (rf < rb) pts.push(pol(rf, c + th(rb)));
+  }
+  return pts;
+}
+
+let font: Promise<Font> | null = null;
+let fontSource: () => Promise<ArrayBuffer> = () => Promise.reject(new Error('Keine Schrift'));
+/** Die Seite setzt die Schriftquelle (Vite-URL), Tests lesen die Datei direkt. */
+export const setFontSource = (f: () => Promise<ArrayBuffer>) => { fontSource = f; font = null; };
+const loadFont = () => (font ??= fontSource().then((b) => parseFont(b)));
+
+/** Text als 2D-Konturen (mm), Ursprung mittig. */
+async function textSection(w: ManifoldToplevel, text: string, size: number): Promise<CS | null> {
+  const f = await loadFont();
+  const path = f.getPath(text, 0, 0, size);
+  const contours: V2[][] = []; let cur: V2[] = []; let last: V2 = [0, 0];
+  const push = (p: V2) => { cur.push([p[0], -p[1]]); last = p; };
+  for (const c of path.commands) {
+    if (c.type === 'M') { if (cur.length > 2) contours.push(cur); cur = []; push([c.x, c.y]); }
+    else if (c.type === 'L') push([c.x, c.y]);
+    else if (c.type === 'Q') { const s = last; for (let i = 1; i <= 6; i++) { const t = i / 6, u = 1 - t; push([u * u * s[0] + 2 * u * t * c.x1 + t * t * c.x, u * u * s[1] + 2 * u * t * c.y1 + t * t * c.y]); } }
+    else if (c.type === 'C') { const s = last; for (let i = 1; i <= 8; i++) { const t = i / 8, u = 1 - t; push([u * u * u * s[0] + 3 * u * u * t * c.x1 + 3 * u * t * t * c.x2 + t * t * t * c.x, u * u * u * s[1] + 3 * u * u * t * c.y1 + 3 * u * t * t * c.y2 + t * t * t * c.y]); } }
+    else if (c.type === 'Z') { if (cur.length > 2) contours.push(cur); cur = []; }
+  }
+  if (cur.length > 2) contours.push(cur);
+  if (!contours.length) return null;
+  // Positive-Füllregel: Außenkonturen gegen, Löcher im Uhrzeigersinn.
+  const area = (c: V2[]) => c.reduce((s, p, i) => { const q = c[(i + 1) % c.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2;
+  const inside = (p: V2, c: V2[]) => { let r = false; for (let i = 0, j = c.length - 1; i < c.length; j = i++) { if ((c[i][1] > p[1]) !== (c[j][1] > p[1]) && p[0] < ((c[j][0] - c[i][0]) * (p[1] - c[i][1])) / (c[j][1] - c[i][1]) + c[i][0]) r = !r; } return r; };
+  const fixed = contours.map((c, i) => {
+    const depth = contours.reduce((d, o, j) => d + (j !== i && inside(c[0], o) ? 1 : 0), 0);
+    const ccw = area(c) > 0;
+    return (depth % 2 === 0) === ccw ? c : [...c].reverse();
+  });
+  const cs = new w.CrossSection(fixed);
+  const b = cs.bounds();
+  return cs.translate([-(b.min[0] + b.max[0]) / 2, -(b.min[1] + b.max[1]) / 2]);
+}
+
+export const GENS: Gen[] = [
+  { id: 'box', name: 'Box mit Deckel', icon: '📦', desc: 'Aufbewahrungsbox mit Stülpdeckel, Ecken gerundet.', tip: 'PLA oder PETG, 3 Wände, 15 % Infill. Deckel liegt mit dem Rand nach oben.',
+    params: [{ key: 'w', label: 'Breite', min: 20, max: 250, step: 1, def: 80, unit: 'mm' }, { key: 'd', label: 'Tiefe', min: 20, max: 250, step: 1, def: 60, unit: 'mm' }, { key: 'h', label: 'Höhe', min: 10, max: 200, step: 1, def: 40, unit: 'mm' },
+      { key: 't', label: 'Wandstärke', min: 1.2, max: 5, step: 0.2, def: 2, unit: 'mm' }, { key: 'r', label: 'Eckenradius', min: 0, max: 20, step: 1, def: 5, unit: 'mm' }, { key: 'c', label: 'Deckelspiel', min: 0.1, max: 0.6, step: 0.05, def: 0.25, unit: 'mm' }],
+    build: (w, p) => {
+      const box = rrect(w, p.w, p.d, p.r).extrude(p.h).subtract(rrect(w, p.w - 2 * p.t, p.d - 2 * p.t, Math.max(0.5, p.r - p.t)).extrude(p.h).translate([0, 0, p.t]));
+      const lipW = p.w - 2 * p.t - 2 * p.c, lipD = p.d - 2 * p.t - 2 * p.c, lipR = Math.max(0.5, p.r - p.t - p.c);
+      const lid = rrect(w, p.w, p.d, p.r).extrude(p.t).add(rrect(w, lipW, lipD, lipR).extrude(6).subtract(rrect(w, lipW - 2 * p.t, lipD - 2 * p.t, Math.max(0.5, lipR - p.t)).extrude(6)).translate([0, 0, p.t]));
+      return box.add(lid.translate([p.w + 10, 0, 0])).translate([-(p.w + 10) / 2, 0, 0]);
+    } },
+  { id: 'bracket', name: 'L-Winkel mit Bohrungen', icon: '📐', desc: 'Befestigungswinkel mit Versteifungsrippe – optional mit Nutführung für 2020-Profile.', tip: 'Liegend auf der breiten Seite drucken, PETG/ASA, 5 Wände, 40 % Gyroid. Last quer zu den Schichten vermeiden.',
+    params: [{ key: 'l', label: 'Schenkellänge', min: 15, max: 120, step: 1, def: 40, unit: 'mm' }, { key: 'b', label: 'Breite', min: 8, max: 80, step: 1, def: 20, unit: 'mm' }, { key: 't', label: 'Materialstärke', min: 2, max: 10, step: 0.5, def: 4, unit: 'mm' },
+      { key: 'hd', label: 'Lochdurchmesser', min: 2, max: 10, step: 0.1, def: 5.3, unit: 'mm' }, { key: 'n', label: 'Löcher je Schenkel', min: 0, max: 3, step: 1, def: 1 }, { key: 'rib', label: 'Rippe (0/1)', min: 0, max: 1, step: 1, def: 1 }, { key: 'slot', label: '2020-Nutführung (0/1)', min: 0, max: 1, step: 1, def: 1 }],
+    build: (w, p) => {
+      let m = w.Manifold.cube([p.l, p.b, p.t]).add(w.Manifold.cube([p.t, p.b, p.l]));
+      if (p.rib) { const g = Math.min(p.l, p.l) - p.t; const tri = new w.CrossSection([[[p.t, p.t], [p.t + g * 0.7, p.t], [p.t, p.t + g * 0.7]]]); m = m.add(tri.extrude(Math.min(3, p.b / 4)).rotate([90, 0, 0]).translate([0, p.b / 2 + Math.min(3, p.b / 4) / 2, 0])); }
+      if (p.slot) { m = m.add(w.Manifold.cube([p.l - p.t - 2, 6, 1.5]).translate([p.t + 1, p.b / 2 - 3, -1.5])).add(w.Manifold.cube([1.5, 6, p.l - p.t - 2]).translate([-1.5, p.b / 2 - 3, p.t + 1])); }
+      for (let i = 0; i < p.n; i++) {
+        const pos = p.t + ((p.l - p.t) * (i + 1)) / (p.n + 1);
+        m = m.subtract(hole(w, p.hd, 20).translate([pos, p.b / 2, -5])).subtract(hole(w, p.hd, 20).rotate([0, 90, 0]).translate([-5, p.b / 2, pos]));
+      }
+      return p.slot ? m.translate([0, 0, 1.5]) : m;
+    } },
+  { id: 'gear', name: 'Stirnzahnrad (Evolvente)', icon: '⚙️', desc: 'Zahnrad nach Modul und Zähnezahl, mit Bohrung und optional Abflachung für D-Wellen.', tip: 'PETG, PA oder POM-ähnliche Filamente. 100 % Infill oder 6 Wände, Schichthöhe 0,12–0,16 mm.',
+    params: [{ key: 'm', label: 'Modul', min: 0.5, max: 4, step: 0.25, def: 1.5 }, { key: 'z', label: 'Zähne', min: 8, max: 120, step: 1, def: 24 }, { key: 'h', label: 'Dicke', min: 2, max: 40, step: 0.5, def: 8, unit: 'mm' },
+      { key: 'bore', label: 'Bohrung', min: 0, max: 30, step: 0.1, def: 5.2, unit: 'mm' }, { key: 'flat', label: 'D-Abflachung (0/1)', min: 0, max: 1, step: 1, def: 1 }, { key: 'cl', label: 'Zahnspiel', min: 0, max: 0.3, step: 0.05, def: 0.1, unit: 'mm' }],
+    build: (w, p) => {
+      let g = new w.CrossSection([gearProfile(p.m, p.z, p.cl)]).extrude(p.h);
+      if (p.bore > 0) {
+        let b = hole(w, p.bore, p.h + 2).translate([0, 0, -1]);
+        if (p.flat) b = b.subtract(w.Manifold.cube([p.bore, p.bore * 2, p.h + 4]).translate([p.bore / 2 - p.bore * 0.1, -p.bore, -2]));
+        g = g.subtract(b);
+      }
+      return g;
+    } },
+  { id: 'plate', name: 'Schild mit Text', icon: '🏷️', desc: 'Platte mit erhabenem Text und Befestigungslöchern – ideal mit Farbwechsel.', tip: 'Für zweifarbig: Farbwechsel ab Textbeginn (Höhe = Plattendicke). AMS oder M600.',
+    text: [{ key: 'txt', label: 'Text', def: 'KoschiPrint' }],
+    params: [{ key: 'w', label: 'Breite', min: 30, max: 250, step: 1, def: 120, unit: 'mm' }, { key: 'h', label: 'Höhe', min: 15, max: 150, step: 1, def: 35, unit: 'mm' }, { key: 't', label: 'Plattendicke', min: 1, max: 8, step: 0.2, def: 2.4, unit: 'mm' },
+      { key: 'th', label: 'Texthöhe', min: 0.4, max: 5, step: 0.2, def: 1.2, unit: 'mm' }, { key: 'fs', label: 'Schriftgröße', min: 5, max: 80, step: 1, def: 16, unit: 'mm' }, { key: 'holes', label: 'Löcher (0/2/4)', min: 0, max: 4, step: 2, def: 2 }, { key: 'r', label: 'Eckenradius', min: 0, max: 15, step: 1, def: 4, unit: 'mm' }],
+    build: async (w, p, t) => {
+      let m = rrect(w, p.w, p.h, p.r).extrude(p.t);
+      const ts = await textSection(w, t.txt || ' ', p.fs);
+      if (ts) m = m.add(ts.extrude(p.th).translate([0, 0, p.t]));
+      const hx = p.w / 2 - 6, hy = p.h / 2 - 6;
+      const hs: V2[] = p.holes >= 4 ? [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]] : p.holes >= 2 ? [[-hx, 0], [hx, 0]] : [];
+      for (const [x, y] of hs) m = m.subtract(hole(w, 3.4, p.t + 2).translate([x, y, -1])).subtract(w.Manifold.cylinder(1.6, 1.7, 3.2, 32).translate([x, y, p.t - 1.6 + 0.001]));
+      return m;
+    } },
+  { id: 'bearing', name: 'Lagergehäuse', icon: '🛞', desc: 'Gehäuse mit Flansch für Kugellager (Standard 608: 22 × 7 mm).', tip: 'PETG/ASA, 5 Wände. Lagersitz mit 0,1–0,2 mm Übermaß testen.',
+    params: [{ key: 'od', label: 'Lager-Außen-Ø', min: 8, max: 60, step: 0.5, def: 22, unit: 'mm' }, { key: 'bw', label: 'Lagerbreite', min: 3, max: 20, step: 0.5, def: 7, unit: 'mm' }, { key: 'fit', label: 'Spiel', min: 0, max: 0.4, step: 0.05, def: 0.15, unit: 'mm' },
+      { key: 'wall', label: 'Wandstärke', min: 2, max: 10, step: 0.5, def: 4, unit: 'mm' }, { key: 'fl', label: 'Flanschlänge', min: 0, max: 60, step: 1, def: 52, unit: 'mm' }, { key: 'hd', label: 'Schrauben-Ø', min: 2, max: 8, step: 0.1, def: 4.3, unit: 'mm' }],
+    build: (w, p) => {
+      const R = p.od / 2 + p.wall, H = p.bw + 1.5;
+      let m = w.Manifold.cylinder(H, R, R, 64);
+      if (p.fl > 2 * R) m = m.add(rrect(w, p.fl, Math.max(12, p.hd * 3), 3).extrude(4));
+      m = m.subtract(hole(w, p.od + 2 * p.fit, p.bw + 0.01).translate([0, 0, H - p.bw])).subtract(hole(w, p.od - 4, H + 2).translate([0, 0, -1]));
+      if (p.fl > 2 * R) for (const s of [-1, 1]) m = m.subtract(hole(w, p.hd, 10).translate([s * (p.fl / 2 - p.hd * 1.2), 0, -2]));
+      return m;
+    } },
+  { id: 'clip', name: 'Kabelclip für Profilnut', icon: '🔗', desc: 'Clip, der in die Nut von 2020-Profilen gedrückt wird und Kabel hält.', tip: 'Liegend drucken, PETG oder TPU 95A. 100 % Infill.',
+    params: [{ key: 'cd', label: 'Kabelbündel-Ø', min: 2, max: 15, step: 0.5, def: 6, unit: 'mm' }, { key: 'slot', label: 'Nutbreite', min: 5, max: 10, step: 0.1, def: 6.2, unit: 'mm' }, { key: 'len', label: 'Cliplänge', min: 4, max: 30, step: 1, def: 8, unit: 'mm' }],
+    build: (w, p) => {
+      const sw = p.slot - 0.4, R = p.cd / 2 + 1.6, cy = 6 + R - 0.8;
+      const plug = new w.CrossSection([[[-sw / 2, 0], [sw / 2, 0], [sw / 2 + 0.6, 2.2], [sw / 2 - 0.2, 4.5], [sw / 2 - 0.2, 6], [-sw / 2 + 0.2, 6], [-sw / 2 + 0.2, 4.5], [-sw / 2 - 0.6, 2.2]]]);
+      const ring = w.CrossSection.circle(R, 64).translate([0, cy]).subtract(w.CrossSection.circle(p.cd / 2, 64).translate([0, cy]))
+        .subtract(w.CrossSection.square([p.cd * 0.75, R + 1]).translate([-p.cd * 0.375, cy + 0.2]));
+      const gap = w.CrossSection.square([0.8, 4]).translate([-0.4, 0.8]);
+      return w.CrossSection.union([plug.subtract(gap), ring]).extrude(p.len);
+    } },
+  { id: 'foot', name: 'Fuß / Schwingungsdämpfer', icon: '🦶', desc: 'Kegelstumpf-Fuß mit Senkung für eine Schraube – in TPU als Dämpfer.', tip: 'TPU 95A, 3 Wände, 20 % Gyroid für gute Dämpfung.',
+    params: [{ key: 'd1', label: 'Unten-Ø', min: 15, max: 80, step: 1, def: 40, unit: 'mm' }, { key: 'd2', label: 'Oben-Ø', min: 10, max: 80, step: 1, def: 28, unit: 'mm' }, { key: 'h', label: 'Höhe', min: 5, max: 50, step: 1, def: 15, unit: 'mm' },
+      { key: 'sd', label: 'Schrauben-Ø', min: 0, max: 8, step: 0.1, def: 5.3, unit: 'mm' }],
+    build: (w, p) => {
+      let m = w.Manifold.cylinder(p.h, p.d1 / 2, p.d2 / 2, 64);
+      if (p.sd > 0) m = m.subtract(hole(w, p.sd, p.h + 2).translate([0, 0, -1])).subtract(hole(w, p.sd * 1.9, p.h * 0.6).translate([0, 0, -0.01]));
+      return m;
+    } },
+  { id: 'tol', name: 'Toleranztest', icon: '🎯', desc: 'Platte mit 5 Löchern (Spiel 0,1–0,5 mm) und passenden Stiften – zeigt, welches Spiel dein Drucker braucht.', tip: 'Mit den Einstellungen drucken, die du für Passungen nutzt. Löcher von links nach rechts: 0,1 / 0,2 / 0,3 / 0,4 / 0,5 mm.',
+    params: [{ key: 'd', label: 'Stift-Ø', min: 3, max: 12, step: 0.5, def: 6, unit: 'mm' }, { key: 'h', label: 'Plattendicke', min: 2, max: 8, step: 0.5, def: 4, unit: 'mm' }],
+    build: (w, p) => {
+      const pitch = p.d + 6, W = pitch * 5 + 4;
+      let m = rrect(w, W, p.d + 10, 2).extrude(p.h);
+      for (let i = 0; i < 5; i++) {
+        const x = -W / 2 + 2 + pitch * (i + 0.5);
+        m = m.subtract(hole(w, p.d + 2 * (0.1 * (i + 1)), p.h + 2).translate([x, 0, -1]));
+        for (let k = 0; k <= i; k++) m = m.subtract(w.Manifold.cube([0.8, 0.8, 0.6]).translate([x - 2 + k * 1.2, -(p.d + 10) / 2 + 1, p.h - 0.6 + 0.001]));
+        m = m.add(hole(w, p.d, p.h + 4).translate([x, p.d + 12, 0]));
+      }
+      return m;
+    } },
+];

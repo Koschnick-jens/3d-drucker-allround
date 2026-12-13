@@ -8,6 +8,9 @@ import { mountPurpose } from './purpose/page';
 import { mountFilament } from './filament/page';
 import { mountSupports } from './supports/page';
 import { mountInfill } from './infill/page';
+import { mountKlipper } from './klipper/page';
+import { mountBuilder } from './builder/page';
+import { mountGenerator } from './generator/page';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const fmt = (n: number, d = 0) => n.toLocaleString('de-DE', { maximumFractionDigits: d, minimumFractionDigits: d });
@@ -24,13 +27,16 @@ const purpose = mountPurpose($('page-purpose'));
 const filament = mountFilament($('page-filament'), () => (location.hash = '#purpose'));
 const supports = mountSupports($('page-support'));
 const infill = mountInfill($('page-infill'));
+const klipper = mountKlipper($('page-klipper'));
+const generator = mountGenerator($('page-generator'));
+mountBuilder($('page-builder'), (c) => { klipper.apply(c); if (location.hash === '#klipper') klipper.refresh(); else location.hash = '#klipper'; });
 let currentPage = '';
 function route() {
   const id = location.hash.slice(1) || 'repair';
   const mod = MODULES.find((m) => m.id === id) ?? MODULES[0];
   currentPage = mod.id;
   menu.querySelectorAll('a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === '#' + mod.id));
-  const pages = ['repair', 'purpose', 'filament', 'support', 'infill'];
+  const pages = ['repair', 'purpose', 'filament', 'support', 'infill', 'klipper', 'builder', 'generator'];
   for (const p of pages) $('page-' + p).hidden = mod.id !== p;
   const soon = $('page-soon');
   soon.hidden = pages.includes(mod.id);
@@ -38,6 +44,8 @@ function route() {
   if (mod.id === 'filament') filament.refresh();
   if (mod.id === 'support') requestAnimationFrame(() => supports.refresh());
   if (mod.id === 'infill') requestAnimationFrame(() => infill.refresh());
+  if (mod.id === 'klipper') klipper.refresh();
+  if (mod.id === 'generator') requestAnimationFrame(() => generator.refresh());
   if (mod.id === 'repair') { printerSel.innerHTML = printerOptions(store.printer.id); viewer.setPlate(store.printer.volume); renderPanel(); }
   if (!mod.ready) soon.innerHTML = `<div class="soon"><div class="big">${mod.icon}</div><h2>${mod.title}</h2><p>${mod.desc}</p><h4>Geplant</h4><ul>${mod.plan.map((p) => `<li>${p}</li>`).join('')}</ul><p class="muted">Dieses Modul ist in Arbeit.</p></div>`;
 }
