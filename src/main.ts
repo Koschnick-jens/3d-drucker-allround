@@ -6,6 +6,8 @@ import type { IndexedMesh, MeshReport } from './mesh/types';
 import { store, printerOptions } from './state';
 import { mountPurpose } from './purpose/page';
 import { mountFilament } from './filament/page';
+import { mountSupports } from './supports/page';
+import { mountInfill } from './infill/page';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const fmt = (n: number, d = 0) => n.toLocaleString('de-DE', { maximumFractionDigits: d, minimumFractionDigits: d });
@@ -20,18 +22,22 @@ for (const m of MODULES) {
 }
 const purpose = mountPurpose($('page-purpose'));
 const filament = mountFilament($('page-filament'), () => (location.hash = '#purpose'));
+const supports = mountSupports($('page-support'));
+const infill = mountInfill($('page-infill'));
 let currentPage = '';
 function route() {
   const id = location.hash.slice(1) || 'repair';
   const mod = MODULES.find((m) => m.id === id) ?? MODULES[0];
   currentPage = mod.id;
   menu.querySelectorAll('a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === '#' + mod.id));
-  const pages = ['repair', 'purpose', 'filament'];
+  const pages = ['repair', 'purpose', 'filament', 'support', 'infill'];
   for (const p of pages) $('page-' + p).hidden = mod.id !== p;
   const soon = $('page-soon');
   soon.hidden = pages.includes(mod.id);
   if (mod.id === 'purpose') requestAnimationFrame(() => purpose.refresh());
   if (mod.id === 'filament') filament.refresh();
+  if (mod.id === 'support') requestAnimationFrame(() => supports.refresh());
+  if (mod.id === 'infill') requestAnimationFrame(() => infill.refresh());
   if (mod.id === 'repair') { printerSel.innerHTML = printerOptions(store.printer.id); viewer.setPlate(store.printer.volume); renderPanel(); }
   if (!mod.ready) soon.innerHTML = `<div class="soon"><div class="big">${mod.icon}</div><h2>${mod.title}</h2><p>${mod.desc}</p><h4>Geplant</h4><ul>${mod.plan.map((p) => `<li>${p}</li>`).join('')}</ul><p class="muted">Dieses Modul ist in Arbeit.</p></div>`;
 }
@@ -44,7 +50,7 @@ const viewer = new Viewer($('viewer'));
 const printer = () => store.printer;
 printerSel.onchange = () => { store.setPrinter(printerSel.value); viewer.setPlate(printer().volume); renderPanel(); };
 viewer.setPlate(printer().volume);
-store.on(() => { if (currentPage === 'purpose') purpose.refresh(); });
+store.on(() => { if (currentPage === 'purpose') purpose.refresh(); if (currentPage === 'support') supports.refresh(); if (currentPage === 'infill') infill.refresh(); });
 
 // ---------- Worker ----------
 const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });

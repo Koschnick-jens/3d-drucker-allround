@@ -55,6 +55,38 @@ export class Viewer {
     this.plate.add(box);
   }
 
+  /** Zusätzliche, halbtransparente Körper (Modifier, Erzwinger) im selben Koordinatensystem wie das Modell. */
+  addOverlay(meshes: IndexedMesh[], color: number, opacity = 0.35) {
+    for (const m of meshes) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(m.positions, 3));
+      g.setIndex(new THREE.BufferAttribute(m.indices, 1));
+      g.computeVertexNormals();
+      const mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color, transparent: true, opacity, depthWrite: false, depthTest: false }));
+      mesh.position.copy(this.offset);
+      mesh.renderOrder = 5;
+      this.model.add(mesh);
+    }
+  }
+
+  addPoints(pts: Float32Array, color: number, size = 8) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pts, 3));
+    const p = new THREE.Points(g, new THREE.PointsMaterial({ color, size, sizeAttenuation: false, depthTest: false }));
+    p.position.copy(this.offset);
+    p.renderOrder = 12;
+    this.model.add(p);
+  }
+
+  /** Färbt Dreiecke frei ein: Liste aus [Dreiecke, Farbe]. */
+  showColored(mesh: IndexedMesh, groups: [Uint32Array, [number, number, number]][], recenter = true) {
+    this.show(mesh, undefined, undefined, recenter);
+    const m = this.model.children[0] as THREE.Mesh;
+    const col = m.geometry.getAttribute('color') as THREE.BufferAttribute;
+    for (const [tris, c] of groups) for (const t of tris) for (let k = 0; k < 3; k++) col.setXYZ(t * 3 + k, c[0], c[1], c[2]);
+    col.needsUpdate = true;
+  }
+
   show(mesh: IndexedMesh, problemLines?: Float32Array, flippedTris?: Uint32Array, recenter = true, blueTris?: Uint32Array) {
     this.model.clear();
     const g = new THREE.BufferGeometry();

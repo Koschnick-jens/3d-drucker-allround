@@ -65,6 +65,7 @@ export function mountPurpose(root: HTMLElement) {
     if (!m || !cands.length) { q('#p-panel').innerHTML = `<h3>Einsatzzweck optimieren</h3><p class="muted">Lade zuerst ein Modell. Dann schlage ich die beste Ausrichtung, Stützen, Wände und Infill passend zum Zweck vor.</p>`; return; }
     const c = cands[pick];
     rotated = applyRot(m.mesh, c.rot);
+    store.setRotation(c.rot);
     viewer.show(rotated, undefined, undefined, true, overhangTris(rotated));
     const settings = recommendSettings(use, pr, mat, c, m.report);
     const groups = [...new Set(settings.map((s) => s.group))];

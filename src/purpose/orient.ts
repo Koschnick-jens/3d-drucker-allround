@@ -110,7 +110,8 @@ export function findOrientations(m: IndexedMesh, use: Use, load: LoadAxis, overh
     const slender = height / Math.sqrt(Math.max(footprint, 1));
     let score = use === 'deko'
       ? ov * 100 + (ct < 0.05 ? 6 : 0) + Math.max(0, slender - 3) * 4 + height * 0.01
-      : ov * 60 + (1 - ct) * 25 + Math.max(0, slender - 2) * 8 + height * 0.03;
+      : ov * 150 + (1 - ct) * 25 + Math.max(0, slender - 2) * 8 + height * 0.03;
+    if (u[2] > 0.99) score -= 0.5; // bei Gleichstand die Lage aus dem CAD bevorzugen
     if (use === 'mechanik' && load !== 'none') {
       const la = load === 'x' ? [1, 0, 0] : load === 'y' ? [0, 1, 0] : [0, 0, 1];
       const along = Math.abs(la[0] * u[0] + la[1] * u[1] + la[2] * u[2]); // 1 = Last quer zu den Schichten

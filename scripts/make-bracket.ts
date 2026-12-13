@@ -1,0 +1,11 @@
+import Module from 'manifold-3d';
+import { writeFileSync } from 'node:fs';
+import { toBinarySTL } from '../src/io/export';
+const w = await Module(); w.setup();
+const { Manifold } = w;
+let part = Manifold.cube([60, 40, 10]);
+for (const [x, y, r] of [[10, 10, 1.6], [50, 10, 1.6], [10, 30, 2.5], [50, 30, 4]]) part = part.subtract(Manifold.cylinder(30, r, r, 48).translate([x, y, -5]));
+part = part.add(Manifold.cube([60, 6, 40]).translate([0, 34, 0])).subtract(Manifold.cylinder(20, 2.5, 2.5, 48).rotate([90, 0, 0]).translate([30, 45, 28]));
+const mm = part.getMesh();
+const pos = new Float32Array(mm.numVert * 3); for (let i = 0; i < mm.numVert; i++) for (let k = 0; k < 3; k++) pos[i*3+k] = mm.vertProperties[i*mm.numProp+k];
+writeFileSync(process.argv[2], toBinarySTL({ positions: pos, indices: new Uint32Array(mm.triVerts) }));

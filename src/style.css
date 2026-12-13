@@ -58,3 +58,8 @@ details { margin-top:8px; } summary { cursor:pointer; color:var(--muted); } .det
 .set { padding:6px 0; border-bottom:1px solid var(--line); } .sn { display:flex; justify-content:space-between; gap:10px; } .sn b { text-align:right; } .sw { color:var(--muted); font-size:12.5px; margin-top:2px; }
 .legend i.b { display:inline-block; width:10px; height:10px; background:#4b8fe8; border-radius:50%; }
 #page-purpose .legend { display:block; }
+.legend i.o { display:inline-block; width:10px; height:10px; background:#f08c26; border-radius:50%; } .legend i.g { display:inline-block; width:10px; height:10px; background:#3fcf7f; border-radius:50%; }
+.zone { background:#20262d; border:1px solid var(--line); border-radius:8px; padding:8px 10px; margin:6px 0; display:flex; flex-direction:column; gap:6px; } .zone.off { opacity:.55; }
+.zone label, label.inline { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--muted); } .zone label b, label.inline b { color:var(--text); min-width:52px; }
+.zone input[type=number] { width:58px; background:#262c34; color:var(--text); border:1px solid #343c46; border-radius:6px; padding:3px 6px; }
+.zone input[type=range], label.inline input[type=range] { flex:1; } .zname { color:var(--text) !important; font-weight:600; }
