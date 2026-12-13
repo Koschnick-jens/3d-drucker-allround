@@ -41,6 +41,26 @@ export class Viewer {
     this.camera.updateProjectionMatrix();
   }
 
+  /** Klick auf die Modelloberfläche (ohne Ziehen): Punkt und Flächennormale in Modellkoordinaten. */
+  onPick(cb: (pos: [number, number, number], n: [number, number, number]) => void) {
+    const dom = this.renderer.domElement;
+    let down: [number, number] | null = null;
+    dom.addEventListener('pointerdown', (e) => (down = [e.clientX, e.clientY]));
+    dom.addEventListener('pointerup', (e) => {
+      if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
+      const target = this.model.children[0];
+      if (!target) return;
+      const r = dom.getBoundingClientRect();
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), this.camera);
+      const hit = ray.intersectObject(target, false)[0];
+      if (!hit || !hit.face) return;
+      const p = hit.point.clone().sub(this.offset), n = hit.face.normal.clone();
+      if (n.dot(ray.ray.direction) > 0) n.negate();
+      cb([p.x, p.y, p.z], [n.x, n.y, n.z]);
+    });
+  }
+
   setPlate(size: [number, number, number]) {
     this.plate.clear();
     const [w, d] = size;

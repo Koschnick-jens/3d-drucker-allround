@@ -1,0 +1,250 @@
+import type { ManifoldToplevel, Manifold, Mat4 } from 'manifold-3d';
+
+/**
+ * Verbindungselemente, die in ein vorhandenes Modell eingesetzt werden.
+ * Jedes Element wird in einem lokalen System gebaut: Ursprung auf der Oberfläche,
+ * +Z zeigt aus dem Modell heraus (Flächennormale), X/Y liegen in der Fläche.
+ * „cut“ wird abgezogen (Tasche, Loch, Nut), „add“ wird angesetzt (Zapfen, Haken, Feder).
+ */
+export interface CParam { key: string; label: string; min: number; max: number; step: number; def: number; unit?: string; options?: string[] }
+export interface ConnDef {
+  id: string; name: string; icon: string; op: 'cut' | 'add'; group: 'Taschen & Löcher' | 'Steckverbinder' | 'Klick & Bajonett';
+  desc: string; tip: string; params: CParam[];
+  /** Gegenstück, das im anderen Teil eingesetzt werden muss (id). */
+  mate?: string;
+  local: (w: ManifoldToplevel, p: Record<string, number>) => Manifold;
+}
+export interface Placed { id: number; kind: string; p: Record<string, number>; pos: [number, number, number]; n: [number, number, number] }
+
+const M = ['M2', 'M2,5', 'M3', 'M4', 'M5', 'M6'];
+const MSIZE = [2, 2.5, 3, 4, 5, 6];
+/** Gewindeeinsätze zum Einschmelzen (Richtwerte gängiger Hersteller, z. B. Ruthex/CNC Kitchen): Loch-Ø, Länge. */
+const INSERT: [number, number][] = [[3.2, 4], [3.6, 5.7], [4.0, 5.7], [5.6, 8.1], [6.4, 9.5], [8.0, 12.7]];
+/** Sechskantmutter ISO 4032: Schlüsselweite, Höhe. */
+const NUT: [number, number][] = [[4, 1.6], [5, 2], [5.5, 2.4], [7, 3.2], [8, 4.7], [10, 5.2]];
+/** Zylinderkopf ISO 4762: Kopf-Ø, Kopfhöhe. */
+const HEAD: [number, number][] = [[3.8, 2], [4.5, 2.5], [5.5, 3], [7, 4], [8.5, 5], [10, 6]];
+const sizeParam = (def = 3): CParam => ({ key: 'size', label: 'Gewinde', min: 1, max: 6, step: 1, def, options: M });
+const rotParam: CParam = { key: 'rot', label: 'Drehung um die Normale', min: 0, max: 180, step: 15, def: 0, unit: '°' };
+
+const cyl = (w: ManifoldToplevel, h: number, r1: number, r2 = r1, seg = 48) => w.Manifold.cylinder(h, r1, r2, seg);
+const rad = (d: number) => (d * Math.PI) / 180;
+
+/** Schwalbenschwanz-Profil in der XZ-Ebene, entlang Y ausgedehnt (Länge len, mittig). sign=+1 wächst nach +Z, -1 nach -Z. */
+function dovetail(w: ManifoldToplevel, a: number, h: number, ang: number, len: number, grow: number, sign: 1 | -1, embed: number) {
+  const top = a + 2 * h * Math.tan(rad(ang));
+  const pts: [number, number][] = [[-a / 2 - grow, -embed], [a / 2 + grow, -embed], [top / 2 + grow, h + grow], [-top / 2 - grow, h + grow]];
+  // Profil in XY bauen (y = Höhe), entlang Z extrudieren, dann so drehen, dass Höhe → ±Z und Länge → Y
+  const prof = new w.CrossSection([pts]).extrude(len).translate([0, 0, -len / 2]);
+  const up = prof.rotate([90, 0, 0]);
+  return sign > 0 ? up : up.rotate([180, 0, 0]);
+}
+
+/** Schnapphaken als Profil in der XZ-Ebene (Balken entlang +Z), Breite b entlang Y. */
+function hookProfile(w: ManifoldToplevel, L: number, t: number, y: number, beta: number, b: number) {
+  const ramp = y / Math.tan(rad(30)), back = beta >= 89.9 ? 0 : y / Math.tan(rad(beta));
+  const hs = L - ramp - 0.6 - back;
+  const beam = w.CrossSection.square([t, L + 1]).translate([-t / 2, -1]);
+  const hook = new w.CrossSection([[[t / 2, hs], [t / 2 + y, hs + back], [t / 2 + y, L - ramp], [t / 2, L]]]);
+  // Fuß mit Verrundung gegen Kerbbruch
+  const fillet = new w.CrossSection([[[-t / 2 - 1.2, -1], [t / 2 + 1.2, -1], [t / 2, 1.2], [-t / 2, 1.2]]]);
+  const prof = w.CrossSection.union([beam, hook, fillet]);
+  // XY-Profil (y = Höhe) → Extrusion b entlang Z → Höhe nach Z, Breite nach Y drehen
+  return prof.extrude(b).translate([0, 0, -b / 2]).rotate([90, 0, 0]);
+}
+
+export const CONNS: ConnDef[] = [
+  { id: 'magnet', name: 'Magnet-Tasche', icon: '🧲', op: 'cut', group: 'Taschen & Löcher',
+    desc: 'Runde Tasche für Scheibenmagnete (z. B. 6×2, 8×3, 10×3 mm) – zum Einkleben oder Einpressen.',
+    tip: 'Spiel 0,1–0,15 mm = Presssitz, 0,2–0,3 mm = Einkleben. Gegenstück: gleiche Tasche im anderen Teil, Polung vor dem Kleben prüfen! Für eingeschlossene Magnete die Tasche 0,4 mm tiefer setzen und im Slicer bei der passenden Schicht pausieren.',
+    params: [{ key: 'd', label: 'Magnet-Ø', min: 2, max: 30, step: 0.5, def: 6, unit: 'mm' }, { key: 'h', label: 'Magnethöhe', min: 1, max: 15, step: 0.5, def: 2, unit: 'mm' }, { key: 'c', label: 'Spiel je Seite', min: 0, max: 0.4, step: 0.05, def: 0.1, unit: 'mm' }, { key: 'extra', label: 'Zusätzliche Tiefe', min: 0, max: 2, step: 0.1, def: 0.1, unit: 'mm' }],
+    local: (w, p) => cyl(w, p.h + p.extra + 0.6, p.d / 2 + p.c, p.d / 2 + p.c, 64).translate([0, 0, -(p.h + p.extra)]) },
+  { id: 'insert', name: 'Gewindeeinsatz (Einschmelzmutter)', icon: '🔩', op: 'cut', group: 'Taschen & Löcher',
+    desc: 'Bohrung für Einschmelz-Gewindeeinsätze mit Fase – mit dem Lötkolben eindrücken.',
+    tip: 'Richtwerte für gängige Einsätze (Ruthex/CNC Kitchen). Maße deines Herstellers prüfen. Mindestens 3 Wände um das Loch, sonst reißt es beim Einschmelzen.',
+    params: [sizeParam(3), { key: 'extra', label: 'Zusätzliche Tiefe', min: 0, max: 10, step: 0.5, def: 1, unit: 'mm' }],
+    local: (w, p) => {
+      const [d, l] = INSERT[p.size - 1], depth = l + p.extra;
+      return cyl(w, depth + 0.6, d / 2).translate([0, 0, -depth]).add(cyl(w, 0.8, d / 2, d / 2 + 0.5).translate([0, 0, -0.6]).add(cyl(w, 0.6, d / 2 + 0.5)));
+    } },
+  { id: 'screw', name: 'Schraubenloch mit Senkung', icon: '🪛', op: 'cut', group: 'Taschen & Löcher',
+    desc: 'Durchgangsloch für Zylinderkopfschrauben (ISO 4762) mit optionaler Kopfsenkung.',
+    tip: 'Durchgangsloch = Nenn-Ø + 0,4 mm. Bei Löchern quer zur Druckrichtung hilft eine leicht ovale Form; für senkrechte Löcher passt es so.',
+    params: [sizeParam(3), { key: 'len', label: 'Lochtiefe', min: 2, max: 80, step: 1, def: 12, unit: 'mm' }, { key: 'cb', label: 'Kopfsenkung', min: 0, max: 1, step: 1, def: 1, options: ['ohne', 'mit'] }],
+    local: (w, p) => {
+      const m = MSIZE[p.size - 1], [hd, hh] = HEAD[p.size - 1];
+      let s = cyl(w, p.len + 0.6, (m + 0.4) / 2).translate([0, 0, -p.len]);
+      if (p.cb) s = s.add(cyl(w, hh + 0.9, (hd + 0.6) / 2).translate([0, 0, -(hh + 0.3)]));
+      return s;
+    } },
+  { id: 'nut', name: 'Mutternfalle (Sechskant)', icon: '⬡', op: 'cut', group: 'Taschen & Löcher',
+    desc: 'Sechskant-Tasche für eine Mutter (ISO 4032) mit Schraubenloch dahinter.',
+    tip: 'Mutter von der Oberfläche einlegen. Spiel 0,15 mm hält die Mutter verdrehsicher; bei Überkopf-Taschen im Slicer „Brückenschicht“ prüfen.',
+    params: [sizeParam(3), { key: 'len', label: 'Schraubenloch dahinter', min: 0, max: 60, step: 1, def: 8, unit: 'mm' }, { key: 'c', label: 'Spiel je Seite', min: 0, max: 0.4, step: 0.05, def: 0.15, unit: 'mm' }, rotParam],
+    local: (w, p) => {
+      const [af, nh] = NUT[p.size - 1], m = MSIZE[p.size - 1];
+      const R = (af / 2 + p.c) / Math.cos(Math.PI / 6);
+      let s = cyl(w, nh + 0.3 + 0.6, R, R, 6).translate([0, 0, -(nh + 0.3)]);
+      if (p.len > 0) s = s.add(cyl(w, p.len + 0.6, (m + 0.4) / 2).translate([0, 0, -(nh + 0.3 + p.len)]));
+      return s.rotate([0, 0, p.rot]);
+    } },
+  { id: 'dowelhole', name: 'Passstift-Loch', icon: '⭕', op: 'cut', group: 'Steckverbinder', mate: 'peg',
+    desc: 'Loch für Passstifte (gedruckt, Holzdübel oder Stahlstift) – zum Ausrichten geteilter Teile.',
+    tip: 'Gegenstück: „Zapfen“ mit gleichem Ø oder ein separater Stift. Spiel 0,1 mm je Seite = stramm, 0,2 mm = leicht.',
+    params: [{ key: 'd', label: 'Stift-Ø', min: 2, max: 20, step: 0.5, def: 5, unit: 'mm' }, { key: 'h', label: 'Tiefe', min: 2, max: 40, step: 0.5, def: 8, unit: 'mm' }, { key: 'c', label: 'Spiel je Seite', min: 0, max: 0.4, step: 0.05, def: 0.15, unit: 'mm' }],
+    local: (w, p) => cyl(w, p.h + 0.6 + 0.3, p.d / 2 + p.c).translate([0, 0, -(p.h + 0.3)]).add(cyl(w, 0.6, p.d / 2 + p.c + 0.4, p.d / 2 + p.c).rotate([180, 0, 0])) },
+  { id: 'peg', name: 'Zapfen', icon: '🔘', op: 'add', group: 'Steckverbinder', mate: 'dowelhole',
+    desc: 'Runder Zapfen mit Einführfase, passt in das Passstift-Loch mit gleichem Ø.',
+    tip: 'Zapfen stehend (in Druckrichtung) sind am stabilsten. Liegt der Zapfen waagerecht, lieber einen separaten Stift und zwei Löcher nehmen.',
+    params: [{ key: 'd', label: 'Ø', min: 2, max: 20, step: 0.5, def: 5, unit: 'mm' }, { key: 'h', label: 'Höhe', min: 2, max: 40, step: 0.5, def: 7.5, unit: 'mm' }],
+    local: (w, p) => cyl(w, p.h - 0.5 + 1, p.d / 2).translate([0, 0, -1]).add(cyl(w, 0.5, p.d / 2, p.d / 2 - 0.5).translate([0, 0, p.h - 0.5])) },
+  { id: 'dtslot', name: 'Schwalbenschwanz-Nut', icon: '🔻', op: 'cut', group: 'Steckverbinder', mate: 'dttail',
+    desc: 'Nut mit schrägen Flanken – die Feder wird seitlich eingeschoben und hält formschlüssig.',
+    tip: 'Die Nut muss an mindestens einer Seite aus dem Modell herauslaufen, sonst lässt sich die Feder nicht einschieben (Länge groß genug wählen oder nahe an die Kante setzen).',
+    params: [{ key: 'a', label: 'Halsbreite', min: 3, max: 30, step: 0.5, def: 8, unit: 'mm' }, { key: 'h', label: 'Tiefe', min: 2, max: 15, step: 0.5, def: 5, unit: 'mm' }, { key: 'ang', label: 'Flankenwinkel', min: 10, max: 30, step: 1, def: 15, unit: '°' }, { key: 'len', label: 'Länge', min: 5, max: 200, step: 1, def: 40, unit: 'mm' }, { key: 'c', label: 'Spiel', min: 0, max: 0.5, step: 0.05, def: 0.2, unit: 'mm' }, rotParam],
+    local: (w, p) => dovetail(w, p.a, p.h, p.ang, p.len, p.c, -1, 0.6).rotate([0, 0, p.rot]) },
+  { id: 'dttail', name: 'Schwalbenschwanz-Feder', icon: '🔺', op: 'add', group: 'Steckverbinder', mate: 'dtslot',
+    desc: 'Feder mit schrägen Flanken, passt in die Nut mit gleichen Maßen.',
+    tip: 'Feder und Nut mit gleicher Halsbreite, Tiefe und gleichem Winkel einsetzen – das Spiel steckt in der Nut. Flankenwinkel ≤ 20° druckt ohne Stützen.',
+    params: [{ key: 'a', label: 'Halsbreite', min: 3, max: 30, step: 0.5, def: 8, unit: 'mm' }, { key: 'h', label: 'Höhe', min: 2, max: 15, step: 0.5, def: 5, unit: 'mm' }, { key: 'ang', label: 'Flankenwinkel', min: 10, max: 30, step: 1, def: 15, unit: '°' }, { key: 'len', label: 'Länge', min: 5, max: 200, step: 1, def: 40, unit: 'mm' }, rotParam],
+    local: (w, p) => dovetail(w, p.a, p.h, p.ang, p.len, 0, 1, 0.8).rotate([0, 0, p.rot]) },
+  { id: 'hook', name: 'Schnapphaken', icon: '🪝', op: 'add', group: 'Klick & Bajonett', mate: 'window',
+    desc: 'Biegebalken mit Rasthaken, der in ein Fenster bzw. hinter eine Kante einrastet.',
+    tip: 'Der Balken sollte beim Druck in der Schichtebene biegen (Balken liegend oder seitlich), sonst bricht er an einer Schichtgrenze. PETG/PA bevorzugen.',
+    params: [{ key: 'L', label: 'Balkenlänge', min: 6, max: 40, step: 1, def: 14, unit: 'mm' }, { key: 't', label: 'Balkendicke', min: 1, max: 4, step: 0.1, def: 1.8, unit: 'mm' }, { key: 'b', label: 'Breite', min: 3, max: 25, step: 0.5, def: 6, unit: 'mm' }, { key: 'y', label: 'Hakentiefe', min: 0.4, max: 3, step: 0.1, def: 1, unit: 'mm' }, { key: 'beta', label: 'Haltewinkel (90 = fest)', min: 35, max: 90, step: 5, def: 90, unit: '°' }, rotParam],
+    local: (w, p) => hookProfile(w, p.L, p.t, p.y, p.beta, p.b).rotate([0, 0, p.rot]) },
+  { id: 'window', name: 'Rastfenster für Schnapphaken', icon: '🪟', op: 'cut', group: 'Klick & Bajonett', mate: 'hook',
+    desc: 'Rechteckiger Durchbruch, durch den der Schnapphaken greift und dahinter einrastet.',
+    tip: 'Wandstärke am Fenster ≈ Balkenlänge minus Hakenlänge (bei 14 mm Balken ca. 2–3 mm Wand). Gleiche Drehung wie beim Haken einstellen.',
+    params: [{ key: 't', label: 'Balkendicke', min: 1, max: 4, step: 0.1, def: 1.8, unit: 'mm' }, { key: 'b', label: 'Breite', min: 3, max: 25, step: 0.5, def: 6, unit: 'mm' }, { key: 'y', label: 'Hakentiefe', min: 0.4, max: 3, step: 0.1, def: 1, unit: 'mm' }, { key: 'depth', label: 'Wandstärke (durch)', min: 1, max: 20, step: 0.5, def: 3, unit: 'mm' }, { key: 'c', label: 'Spiel', min: 0, max: 0.5, step: 0.05, def: 0.2, unit: 'mm' }, rotParam],
+    local: (w, p) => w.Manifold.cube([p.t + p.y + 2 * p.c, p.b + 2 * p.c, p.depth + 1.2]).translate([-p.t / 2 - p.c, -p.b / 2 - p.c, -p.depth - 0.6]).rotate([0, 0, p.rot]) },
+  { id: 'bayopeg', name: 'Bajonett-Zapfen', icon: '🔄', op: 'add', group: 'Klick & Bajonett', mate: 'bayosock',
+    desc: 'Runder Zapfen mit zwei Nocken – einstecken, drehen, hält.',
+    tip: 'Passt in die Bajonett-Aufnahme mit gleichem Ø, gleicher Höhe und Nockengröße. Stehend drucken; die kleinen Nocken brauchen keine Stützen.',
+    params: [{ key: 'D', label: 'Ø', min: 8, max: 60, step: 1, def: 16, unit: 'mm' }, { key: 'H', label: 'Höhe', min: 4, max: 30, step: 0.5, def: 8, unit: 'mm' }, { key: 'lug', label: 'Nockengröße', min: 1, max: 4, step: 0.25, def: 1.5, unit: 'mm' }],
+    local: (w, p) => {
+      const r = p.D / 2, lw = Math.max(3, p.D * 0.22), lh = p.lug + 1;
+      let s = cyl(w, p.H + 1 - 0.6, r, r, 72).translate([0, 0, -1]).add(cyl(w, 0.6, r, r - 0.6, 72).translate([0, 0, p.H - 0.6]));
+      const lugB = w.Manifold.cube([p.lug + 0.5, lw, lh]).translate([r - 0.5, -lw / 2, p.H - 1 - lh]);
+      // Unterseite der Nocke 45° anschrägen, damit sie ohne Stützen druckt
+      const chamf = w.Manifold.cube([p.lug * 2, lw + 2, p.lug * 2]).rotate([0, 45, 0]).translate([r + p.lug, -lw / 2 - 1, p.H - 1 - lh - p.lug * 1.414]);
+      const lug = lugB.subtract(chamf);
+      return s.add(lug).add(lug.rotate([0, 0, 180]));
+    } },
+  { id: 'bayosock', name: 'Bajonett-Aufnahme', icon: '🔃', op: 'cut', group: 'Klick & Bajonett', mate: 'bayopeg',
+    desc: 'Rundes Loch mit L-förmigen Führungen für den Bajonett-Zapfen.',
+    tip: 'Zapfen bis zum Anschlag einstecken und um den Drehwinkel drehen. Gleiche Maße wie beim Zapfen einstellen, das Spiel steckt hier.',
+    params: [{ key: 'D', label: 'Zapfen-Ø', min: 8, max: 60, step: 1, def: 16, unit: 'mm' }, { key: 'H', label: 'Zapfenhöhe', min: 4, max: 30, step: 0.5, def: 8, unit: 'mm' }, { key: 'lug', label: 'Nockengröße', min: 1, max: 4, step: 0.25, def: 1.5, unit: 'mm' }, { key: 'turn', label: 'Drehwinkel', min: 20, max: 90, step: 5, def: 40, unit: '°' }, { key: 'c', label: 'Spiel', min: 0.1, max: 0.5, step: 0.05, def: 0.25, unit: 'mm' }, rotParam],
+    local: (w, p) => {
+      const r = p.D / 2 + p.c, lw = Math.max(3, p.D * 0.22) + 2 * p.c, lh = p.lug + 1 + 2 * p.c, depth = p.H + 0.5;
+      let s = cyl(w, depth + 0.6, r, r, 72).translate([0, 0, -depth]);
+      const R = p.D / 2 + p.lug + p.c;
+      // senkrechte Einführung von der Oberfläche bis zur Nockentiefe
+      const z0 = -(p.H - 1 + p.c);
+      const entry = w.Manifold.cube([R, lw, -z0 + 0.6]).translate([0, -lw / 2, z0]);
+      const parts: Manifold[] = [];
+      for (let a = 0; a <= p.turn + 0.01; a += 5) parts.push(w.Manifold.cube([R, lw, lh]).translate([0, -lw / 2, z0]).rotate([0, 0, a]));
+      const ring = w.Manifold.union(parts);
+      const one = entry.add(ring);
+      s = s.add(one).add(one.rotate([0, 0, 180]));
+      return s.rotate([0, 0, p.rot]);
+    } },
+];
+
+/** Lokales Koordinatensystem an der Fläche → Weltmatrix (spaltenweise). */
+export function frame(pos: [number, number, number], n: [number, number, number]): Mat4 {
+  const l = Math.hypot(...n) || 1;
+  const z = [n[0] / l, n[1] / l, n[2] / l];
+  // u horizontal halten (für Seitenwände), auf Deckflächen entlang X
+  let u = Math.abs(z[2]) > 0.9 ? [1, 0, 0] : [-z[1], z[0], 0];
+  const d = u[0] * z[0] + u[1] * z[1] + u[2] * z[2];
+  u = [u[0] - d * z[0], u[1] - d * z[1], u[2] - d * z[2]];
+  const ul = Math.hypot(u[0], u[1], u[2]);
+  u = u.map((x) => x / ul);
+  const v = [z[1] * u[2] - z[2] * u[1], z[2] * u[0] - z[0] * u[2], z[0] * u[1] - z[1] * u[0]];
+  return [u[0], u[1], u[2], 0, v[0], v[1], v[2], 0, z[0], z[1], z[2], 0, pos[0], pos[1], pos[2], 1];
+}
+
+export function placedBody(w: ManifoldToplevel, e: Placed): Manifold {
+  const def = CONNS.find((c) => c.id === e.kind)!;
+  return def.local(w, e.p).transform(frame(e.pos, e.n));
+}
+
+/** Setzt alle Elemente ein: erst Anbauten vereinigen, dann Taschen abziehen. */
+export function applyAll(w: ManifoldToplevel, base: Manifold, list: Placed[]): Manifold {
+  const adds = list.filter((e) => CONNS.find((c) => c.id === e.kind)?.op === 'add').map((e) => placedBody(w, e));
+  const cuts = list.filter((e) => CONNS.find((c) => c.id === e.kind)?.op === 'cut').map((e) => placedBody(w, e));
+  let m = adds.length ? w.Manifold.union([base, ...adds]) : base;
+  if (cuts.length) m = m.subtract(w.Manifold.union(cuts));
+  return m;
+}
+
+// ---------- Modell teilen mit Passstiften ----------
+export interface SplitOpts { axis: 0 | 1 | 2; pct: number; n: number; d: number; depth: number; c: number }
+export interface SplitResult { parts: Manifold[]; pins: Manifold | null; pinCount: number; warn: string | null; combined: Manifold }
+
+function pointInPolys(x: number, y: number, polys: [number, number][][]) {
+  let inside = false;
+  for (const poly of polys) for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** Wählt n gut verteilte Punkte innerhalb des (eingerückten) Schnitts. */
+export function pinSpots(w: ManifoldToplevel, m: Manifold, h: number, n: number, r: number): [number, number][] {
+  const sec = m.slice(h).offset(-(r + 1.2), 'Round');
+  if (sec.isEmpty() || sec.area() < 1) return [];
+  const polys = sec.toPolygons() as unknown as [number, number][][];
+  const b = sec.bounds();
+  const sx = b.max[0] - b.min[0], sy = b.max[1] - b.min[1], step = Math.max(Math.max(sx, sy) / 40, 0.5);
+  const cand: [number, number][] = [];
+  for (let x = b.min[0]; x <= b.max[0]; x += step) for (let y = b.min[1]; y <= b.max[1]; y += step) if (pointInPolys(x, y, polys)) cand.push([x, y]);
+  if (!cand.length) return [];
+  const cx = cand.reduce((s, p) => s + p[0], 0) / cand.length, cy = cand.reduce((s, p) => s + p[1], 0) / cand.length;
+  const pick: [number, number][] = [];
+  const d2 = (a: [number, number], x: number, y: number) => (a[0] - x) ** 2 + (a[1] - y) ** 2;
+  if (n === 1) { pick.push(cand.reduce((best, p) => (d2(p, cx, cy) < d2(best, cx, cy) ? p : best))); return pick; }
+  pick.push(cand.reduce((best, p) => (d2(p, cx, cy) > d2(best, cx, cy) ? p : best)));
+  while (pick.length < n) {
+    let best: [number, number] | null = null, bd = -1;
+    for (const p of cand) { const md = Math.min(...pick.map((q) => d2(q, p[0], p[1]))); if (md > bd) { bd = md; best = p; } }
+    if (!best || bd < (2 * r + 3) ** 2) break;
+    pick.push(best);
+  }
+  return pick;
+}
+
+export function splitWithPins(w: ManifoldToplevel, model: Manifold, o: SplitOpts): SplitResult {
+  // Schnittachse nach Z drehen
+  const rot: [number, number, number] = o.axis === 0 ? [0, -90, 0] : o.axis === 1 ? [90, 0, 0] : [0, 0, 0];
+  let m = model.rotate(rot);
+  const bb = m.boundingBox();
+  const h = bb.min[2] + ((bb.max[2] - bb.min[2]) * o.pct) / 100;
+  const r = o.d / 2;
+  const spots = o.n > 0 ? pinSpots(w, m, h, o.n, r + o.c) : [];
+  let warn: string | null = null;
+  if (o.n > 0 && spots.length < o.n) warn = spots.length ? `Nur ${spots.length} von ${o.n} Stiften passen in die Schnittfläche.` : 'Die Schnittfläche ist zu schmal für Stifte dieses Durchmessers (um jeden Stift braucht es ca. 1,2 mm Wand) – kleineren Ø wählen oder Schnitt verschieben.';
+  if (spots.length) m = m.subtract(w.Manifold.union(spots.map(([x, y]) => cyl(w, 2 * o.depth + 0.6, r + o.c).translate([x, y, h - o.depth - 0.3]))));
+  const [upper, lower0] = m.splitByPlane([0, 0, 1], h);
+  // Unterteil: bei Z-Schnitt normal stehen lassen, sonst Schnittfläche nach unten drehen
+  const lower = o.axis === 2 ? lower0 : lower0.rotate([180, 0, 0]);
+  const onBed = (x: Manifold) => { const b = x.boundingBox(); return x.translate([-(b.min[0] + b.max[0]) / 2, -(b.min[1] + b.max[1]) / 2, -b.min[2]]); };
+  const parts = [onBed(lower), onBed(upper)].filter((p) => !p.isEmpty());
+  let pins: Manifold | null = null;
+  if (spots.length) {
+    const len = 2 * o.depth - 0.6, ch = Math.min(0.5, r * 0.3);
+    const one = cyl(w, ch, r - ch, r).add(cyl(w, len - 2 * ch, r).translate([0, 0, ch])).add(cyl(w, ch, r, r - ch).translate([0, 0, len - ch]));
+    pins = w.Manifold.union(spots.map((_, i) => one.translate([i * (o.d + 4), 0, 0])));
+    pins = onBed(pins);
+  }
+  // nebeneinander anordnen
+  const all = pins ? [...parts, pins] : parts;
+  let x = 0; const placed: Manifold[] = [];
+  for (const p of all) { const b = p.boundingBox(); placed.push(p.translate([x - b.min[0], 0, 0])); x += b.max[0] - b.min[0] + 10; }
+  const combined = w.Manifold.union(placed);
+  const cb = combined.boundingBox();
+  const shift: [number, number, number] = [-(cb.min[0] + cb.max[0]) / 2, 0, 0];
+  return { parts: placed.slice(0, parts.length).map((p) => p.translate(shift)), pins: pins ? placed[parts.length].translate(shift) : null, pinCount: spots.length, warn, combined: combined.translate(shift) };
+}

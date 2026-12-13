@@ -7,6 +7,7 @@ const fontPath = new URL('../node_modules/@fontsource/roboto/files/roboto-latin-
 const { GENS, setFontSource } = await import('../src/generator/parts');
 setFontSource(async () => { const b = readFileSync(fontPath); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; });
 for (const g of GENS) {
+  if ((g as any).image) { console.log(g.id.padEnd(8), "übersprungen (braucht Bild)"); continue; }
   const p = Object.fromEntries(g.params.map((x) => [x.key, x.def]));
   const t = Object.fromEntries((g.text ?? []).map((x) => [x.key, x.def]));
   const m = await g.build(w as any, p, t);

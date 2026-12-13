@@ -70,6 +70,7 @@ export function mountGenerator(root: HTMLElement) {
       ${(gen.text ?? []).map((x) => `<label class="inline"><b>${x.label}</b><input class="txt" data-t="${x.key}" value="${esc(t()[x.key])}" maxlength="40"></label>`).join('')}
       ${gen.params.map((x) => `<label class="inline"><b>${x.label}</b><input type="range" data-p="${x.key}" min="${x.min}" max="${x.max}" step="${x.step}" value="${p()[x.key]}"><input type="number" data-n="${x.key}" min="${x.min}" max="${x.max}" step="${x.step}" value="${p()[x.key]}">${x.unit ? `<span class="muted">${x.unit}</span>` : ''}</label>`).join('')}
       <h4>Modell</h4><p class="${info.startsWith('Fehler') ? 'issue error' : 'muted'}">${esc(info) || '…'}</p>
+      ${(() => { const n = gen.note?.(p()); return n ? `<div class="issue ${n.level}">${n.text}</div>` : ''; })()}
       <h4>Drucktipp</h4><p class="muted">${gen.tip}</p>
       <button class="btn" id="g-reset">Standardwerte</button>
       <h4>KI: Foto → 3D</h4><p class="muted">„Relief aus Foto“ nutzt Depth Anything V2 direkt im Browser. Ein Rundum-Modell aus einem Foto (TripoSR, ca. 0,5 GB Download, braucht WebGPU) ist als nächster Schritt geplant.</p>`;

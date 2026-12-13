@@ -13,6 +13,8 @@ export interface Gen {
   params: Param[]; text?: TextParam[];
   /** Generator braucht ein Foto; „relief“ zusätzlich die KI-Tiefenkarte. */
   image?: 'litho' | 'relief';
+  /** Live-Hinweis zu den aktuellen Werten (z. B. Dehnung beim Schnapphaken). */
+  note?: (p: Record<string, number>) => { level: 'ok' | 'warn' | 'error'; text: string } | null;
   build: (w: ManifoldToplevel, p: Record<string, number>, t: Record<string, string>, img?: ImgInput) => Promise<Manifold> | Manifold;
 }
 
@@ -182,6 +184,63 @@ export const GENS: Gen[] = [
       let m = w.Manifold.cylinder(p.h, p.d1 / 2, p.d2 / 2, 64);
       if (p.sd > 0) m = m.subtract(hole(w, p.sd, p.h + 2).translate([0, 0, -1])).subtract(hole(w, p.sd * 1.9, p.h * 0.6).translate([0, 0, -0.01]));
       return m;
+    } },
+  { id: 'snap', name: 'Schnapphaken (Klick)', icon: '🪝', desc: 'Biegebalken mit Rasthaken und passendem Gegenstück mit Fenster. Klickt ein, lösbar oder dauerhaft je nach Haltewinkel.', tip: 'So liegend drucken, wie ausgegeben – dann laufen die Schichten längs durch den Balken und er bricht nicht. PETG oder PA sind ideal, PLA nur mit kurzem Hub. Spiel mit dem Toleranztest ermitteln (PLA ≈ 0,2, PETG/ASA ≈ 0,25 mm).',
+    params: [{ key: 'L', label: 'Balkenlänge', min: 8, max: 40, step: 1, def: 18, unit: 'mm' }, { key: 't', label: 'Balkendicke', min: 1, max: 4, step: 0.1, def: 1.8, unit: 'mm' }, { key: 'b', label: 'Breite', min: 4, max: 25, step: 1, def: 8, unit: 'mm' },
+      { key: 'y', label: 'Hakentiefe', min: 0.4, max: 3, step: 0.1, def: 1.0, unit: 'mm' }, { key: 'beta', label: 'Haltewinkel (90 = fest)', min: 35, max: 90, step: 5, def: 90, unit: '°' }, { key: 'c', label: 'Spiel', min: 0.1, max: 0.5, step: 0.05, def: 0.2, unit: 'mm' }, { key: 'mat', label: 'Material 1=PLA 2=PETG 3=ABS/ASA 4=PA', min: 1, max: 4, step: 1, def: 2 }],
+    note: (p) => {
+      const eps = (1.5 * p.t * p.y) / (p.L * p.L) * 100, lim = [0, 1.5, 2.5, 2.5, 4][p.mat], name = ['', 'PLA', 'PETG', 'ABS/ASA', 'PA (Nylon)'][p.mat];
+      const txt = `Dehnung beim Einrasten ca. ${eps.toFixed(1).replace('.', ',')} % – zulässig für ${name} etwa ${String(lim).replace('.', ',')} %.`;
+      return eps > lim ? { level: 'error', text: `${txt} Balken bricht wahrscheinlich: länger oder dünner machen bzw. Hakentiefe verringern.` } : eps > lim * 0.75 ? { level: 'warn', text: `${txt} Knapp – für häufiges Öffnen etwas länger machen.` } : { level: 'ok', text: txt };
+    },
+    build: (w, p) => {
+      const { L, t, b, y, c } = p, beta = (p.beta * Math.PI) / 180;
+      const ramp = y / Math.tan((30 * Math.PI) / 180), back = p.beta >= 89.9 ? 0 : y / Math.tan(beta);
+      const hookStart = L - ramp - 0.6 - back;
+      // Hakenteil: 2D-Profil (x = Balken, y = Biegerichtung), Breite b in z
+      const base = w.CrossSection.square([8, t + 6]).translate([-8, -(y + c) - 2]);
+      const beam = w.CrossSection.square([L, t]);
+      const hook = new w.CrossSection([[[hookStart, t], [L, t], [L - ramp, t + y], [hookStart + back, t + y]]]);
+      const part = w.CrossSection.union([base, beam, hook]).extrude(b);
+      // Gegenstück: Block mit Kanal (Platz zum Durchbiegen) und Rastfenster
+      const wall = 2, x0 = 0.5 + c, x1 = L + 3;
+      const y0 = -(y + c) - wall, y1 = t + y + c + wall;
+      let rec = w.Manifold.cube([x1 - x0, y1 - y0, b + 2 * wall + 2 * c]).translate([x0, y0, -wall - c]);
+      rec = rec.subtract(w.Manifold.cube([x1 - x0 + 2, t + y + 2 * c, b + 2 * c]).translate([x0 - 1, -(y + c), -c]));
+      rec = rec.subtract(w.Manifold.cube([L - hookStart + 2 * c + 3, y1 - t, b + 2 * c]).translate([hookStart - c, t, -c]));
+      // nebeneinander aufs Bett legen (Profilebene = Bett)
+      return part.add(rec.translate([0, y1 - y0 + 6 + (t + 6), wall + c]));
+    } },
+  { id: 'pin', name: 'Klick-Stift (Schnappniete)', icon: '📌', desc: 'Geschlitzter Stift mit Rastlippe, der zwei Teile durch eine Bohrung verbindet – mit zwei Testplatten.', tip: 'Wird liegend auf der Abflachung ausgegeben, damit die Federzungen in Schichtrichtung biegen. PETG/ASA, 100 % Infill. Bohrung im Gegenstück = Stift-Ø (Spiel ist schon eingerechnet).',
+    params: [{ key: 'D', label: 'Bohrung-Ø', min: 3, max: 12, step: 0.5, def: 6, unit: 'mm' }, { key: 'T', label: 'Klemmdicke gesamt', min: 2, max: 30, step: 0.5, def: 8, unit: 'mm' }, { key: 'lip', label: 'Rastlippe', min: 0.3, max: 1.5, step: 0.1, def: 0.6, unit: 'mm' }, { key: 'c', label: 'Spiel', min: 0.05, max: 0.5, step: 0.05, def: 0.2, unit: 'mm' }],
+    build: (w, p) => {
+      const rs = p.D / 2 - p.c, rh = p.D / 2 + 2, hh = 1.6, lipH = Math.max(1.5, p.lip * 2.5), top = hh + p.T + lipH;
+      let pin = w.Manifold.cylinder(hh, rh, rh, 48).add(w.Manifold.cylinder(p.T + 0.01, rs, rs, 48).translate([0, 0, hh]))
+        .add(w.Manifold.cylinder(lipH, rs + p.lip, rs - 0.3, 48).translate([0, 0, hh + p.T]));
+      const slot = Math.max(1, p.D * 0.25);
+      pin = pin.subtract(w.Manifold.cube([slot, p.D * 3, top]).translate([-slot / 2, -p.D * 1.5, hh + p.T * 0.25]));
+      const f = rs * 0.72;
+      pin = pin.intersect(w.Manifold.cube([rh * 3, 2 * f, top * 2]).translate([-rh * 1.5, -f, -1]));
+      pin = pin.rotate([90, 0, 0]);
+      const bb = pin.boundingBox();
+      pin = pin.translate([0, 0, -bb.min[2]]);
+      const plate = (th: number) => rrect(w, p.D + 12, p.D + 12, 2).extrude(th).subtract(hole(w, p.D, th + 2).translate([0, 0, -1]));
+      return pin.add(plate(p.T / 2).translate([rh + p.D / 2 + 10, 0, 0])).add(plate(p.T / 2).translate([rh + p.D * 1.5 + 24, 0, 0]));
+    } },
+  { id: 'dovetail', name: 'Schwalbenschwanz-Steckverbindung', icon: '🧩', desc: 'Schiebeverbindung aus Feder und Nut mit einstellbarem Spiel – zum Teilen großer Modelle oder für Halterungen.', tip: 'Beide Teile mit der Grundfläche nach unten drucken. Spiel: 0,15 mm = stramm, 0,25 mm = leicht verschiebbar. Ein Tropfen Sekundenkleber macht es dauerhaft.',
+    params: [{ key: 'W', label: 'Blockbreite', min: 15, max: 80, step: 1, def: 30, unit: 'mm' }, { key: 'len', label: 'Länge', min: 10, max: 120, step: 1, def: 30, unit: 'mm' }, { key: 'a', label: 'Halsbreite', min: 4, max: 30, step: 0.5, def: 8, unit: 'mm' },
+      { key: 'h', label: 'Federhöhe', min: 2, max: 12, step: 0.5, def: 5, unit: 'mm' }, { key: 'ang', label: 'Flankenwinkel', min: 10, max: 30, step: 1, def: 15, unit: '°' }, { key: 'c', label: 'Spiel', min: 0.05, max: 0.5, step: 0.05, def: 0.2, unit: 'mm' }],
+    build: (w, p) => {
+      const top = p.a + 2 * p.h * Math.tan((p.ang * Math.PI) / 180), base = 4;
+      const tail = new w.CrossSection([[[-p.a / 2, 0], [p.a / 2, 0], [top / 2, p.h], [-top / 2, p.h]]]);
+      const male = w.CrossSection.union([w.CrossSection.square([p.W, base]).translate([-p.W / 2, -base]), tail.translate([0, 0])]).extrude(p.len);
+      const fh = p.h + base + p.c;
+      const female = w.CrossSection.square([p.W, fh]).translate([-p.W / 2, 0]).subtract(tail.offset(p.c, 'Miter').translate([0, -0.001 - p.c])).extrude(p.len);
+      // Feder: Grundplatte unten; Nut-Block daneben (Öffnung unten liegt auf dem Bett → Brücke vermeiden: Block drehen, Öffnung nach oben)
+      const m = male.translate([0, base, 0]).rotate([0, 0, 0]);
+      const f = female.rotate([0, 0, 180]).translate([p.W + 8, fh, 0]);
+      // Profilebene ist XY, Länge in Z → beide stehen auf der Stirnfläche; flach legen: um X drehen
+      return m.add(f).rotate([90, 0, 0]);
     } },
   { id: 'tol', name: 'Toleranztest', icon: '🎯', desc: 'Platte mit 5 Löchern (Spiel 0,1–0,5 mm) und passenden Stiften – zeigt, welches Spiel dein Drucker braucht.', tip: 'Mit den Einstellungen drucken, die du für Passungen nutzt. Löcher von links nach rechts: 0,1 / 0,2 / 0,3 / 0,4 / 0,5 mm.',
     params: [{ key: 'd', label: 'Stift-Ø', min: 3, max: 12, step: 0.5, def: 6, unit: 'mm' }, { key: 'h', label: 'Plattendicke', min: 2, max: 8, step: 0.5, def: 4, unit: 'mm' }],
