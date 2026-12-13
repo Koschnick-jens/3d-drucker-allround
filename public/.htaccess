@@ -1,0 +1,2 @@
+# Damit der Browser die Reparatur-Engine (WebAssembly) korrekt lädt
+AddType application/wasm .wasm
