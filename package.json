@@ -14,10 +14,13 @@
   "license": "ISC",
   "dependencies": {
     "@fontsource/roboto": "^5.3.1",
+    "@huggingface/transformers": "^4.3.2",
     "fflate": "^0.8.4",
+    "gcode-preview": "^2.18.0",
     "manifold-3d": "^4.0.0",
     "opentype.js": "^2.0.2",
-    "three": "^0.187.0"
+    "three": "^0.187.0",
+    "three-mesh-bvh": "^0.10.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

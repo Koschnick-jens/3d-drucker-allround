@@ -1,6 +1,10 @@
 import { store, printerOptions } from '../state';
 import { PURPOSES, recommend, type Needs } from './advisor';
 import { nozzleAdvice, NOZZLE_RULES } from './data';
+import { productsFor, brandCount, densityFor, SPOOLMAN_SOURCE } from './spoolman';
+
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const range = (r?: number[]) => (!r ? '–' : r.length > 1 ? `${r[0]}–${r[1]}` : `${r[0]}`);
 
 const needs: Needs = { purpose: 'deko', maxTemp: 35, load: 0, impact: 0, outdoor: false, flexible: false, looks: 3, chemicals: false, budget: 40, hasHardenedNozzle: false };
 const LV = ['keine', 'gering', 'mittel', 'hoch'];
@@ -42,6 +46,10 @@ export function mountFilament(root: HTMLElement, goPurpose: () => void) {
             <div class="det">
               ${r.mat.nozzle ? `<div><b>Düse</b> ${r.mat.nozzle[0]}–${r.mat.nozzle[1]} °C · <b>Bett</b> ${r.mat.bed![0]}–${r.mat.bed![1]} °C · <b>Gehäuse</b> ${r.mat.needsEnclosure ? 'nötig' : 'nicht nötig'}${r.mat.dryHours ? ` · <b>Trocknen</b> ${r.mat.dryHours}` : ''}</div>` : ''}
               ${(() => { const n = nozzleAdvice(r.mat, pr); return n ? `<div class="nozzle"><b>🔩 Düse</b> ${n.sizes} · am besten <b>${n.best}</b> · ${n.material}<div class="muted">${n.why}</div></div>` : ''; })()}
+              ${(() => { const ps = productsFor(r.mat.id, pr.id === 'p1s' ? ['bambu'] : pr.id === 'k1max' ? ['creality', 'hyper'] : []); if (!ps.length) return ''; const maxN = pr.maxNozzle ?? 999;
+                return `<div><b>🧾 Erhältlich (${brandCount(r.mat.id)} Marken, ${ps.length} Produkte)</b> <span class="muted">· Dichte ca. ${densityFor(r.mat.id).toLocaleString('de-DE')} g/cm³</span>
+                <table class="stats prods">${ps.slice(0, 8).map((p) => `<tr><td>${esc(p.b)}</td><td>${esc(p.n)}</td><td>${range(p.t)} °C${p.t && p.t[0] > maxN ? ' ⚠' : ''}</td><td>Bett ${range(p.bed)} °C</td><td class="sw">${p.c.slice(0, 10).map((c) => `<i style="background:#${/^[0-9a-f]{6}$/i.test(c) ? c : '888'}"></i>`).join('')}${p.cn > 10 ? ` +${p.cn - 10}` : ''}</td></tr>`).join('')}</table>
+                <details><summary>Alle ${ps.length} anzeigen</summary><table class="stats prods">${ps.slice(8).map((p) => `<tr><td>${esc(p.b)}</td><td>${esc(p.n)}</td><td>${range(p.t)} °C</td><td>Bett ${range(p.bed)} °C</td><td>${p.cn} Farben</td></tr>`).join('')}</table></details></div>`; })()}
               <div class="cols"><div><b>Vorteile</b><ul>${r.mat.pros.map((x) => `<li>${x}</li>`).join('')}</ul></div>
               <div><b>Nachteile</b><ul>${r.mat.cons.map((x) => `<li>${x}</li>`).join('')}</ul></div>
               <div><b>Tipps für deinen ${pr.name}</b><ul>${r.mat.tips.map((x) => `<li>${x}</li>`).join('')}</ul></div></div>
@@ -54,7 +62,7 @@ export function mountFilament(root: HTMLElement, goPurpose: () => void) {
         <li>✓ CF-, GF-, Glow-in-the-dark- und Metall-gefüllte Filamente sind abrasiv: gehärtete Düse und am besten 0,6 mm (0,6–1,0 mm).</li>
         <li>✓ Gehärtete Düsen leiten Wärme schlechter – Temperatur 5–10 °C höher einstellen und Max. Volumenfluss leicht senken.</li>
         <li>✓ Nach dem Düsenwechsel im Slicer die passende Düse wählen und Flussdynamik/Pressure Advance neu kalibrieren.</li></ul></details>` : ''}
-      <p class="muted">Werte sind typische Herstellerangaben und schwanken je nach Marke. Preise sind Richtwerte.</p>
+      <p class="muted">Produktliste aus ${SPOOLMAN_SOURCE}. Werte sind typische Herstellerangaben und schwanken je nach Marke. Preise sind Richtwerte.</p>
     </div></div>`;
     const q = <T extends HTMLElement>(s: string) => root.querySelector(s) as T;
     q<HTMLSelectElement>('#f-printer').onchange = (e) => { store.setPrinter((e.target as HTMLSelectElement).value); needs.hasHardenedNozzle = !!store.printer.hardenedNozzleStock; render(); };

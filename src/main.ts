@@ -11,6 +11,9 @@ import { mountInfill } from './infill/page';
 import { mountKlipper } from './klipper/page';
 import { mountBuilder } from './builder/page';
 import { mountGenerator } from './generator/page';
+import { mountSlice } from './slice/page';
+import { wallThickness, type Thickness } from './mesh/thickness';
+const escH = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const fmt = (n: number, d = 0) => n.toLocaleString('de-DE', { maximumFractionDigits: d, minimumFractionDigits: d });
@@ -29,6 +32,7 @@ const supports = mountSupports($('page-support'));
 const infill = mountInfill($('page-infill'));
 const klipper = mountKlipper($('page-klipper'));
 const generator = mountGenerator($('page-generator'));
+const slice = mountSlice($('page-slice'));
 mountBuilder($('page-builder'), (c) => { klipper.apply(c); if (location.hash === '#klipper') klipper.refresh(); else location.hash = '#klipper'; });
 let currentPage = '';
 function route() {
@@ -36,7 +40,7 @@ function route() {
   const mod = MODULES.find((m) => m.id === id) ?? MODULES[0];
   currentPage = mod.id;
   menu.querySelectorAll('a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === '#' + mod.id));
-  const pages = ['repair', 'purpose', 'filament', 'support', 'infill', 'klipper', 'builder', 'generator'];
+  const pages = ['repair', 'purpose', 'filament', 'support', 'infill', 'klipper', 'builder', 'generator', 'slice'];
   for (const p of pages) $('page-' + p).hidden = mod.id !== p;
   const soon = $('page-soon');
   soon.hidden = pages.includes(mod.id);
@@ -45,6 +49,7 @@ function route() {
   if (mod.id === 'support') requestAnimationFrame(() => supports.refresh());
   if (mod.id === 'infill') requestAnimationFrame(() => infill.refresh());
   if (mod.id === 'klipper') klipper.refresh();
+  if (mod.id === 'slice') requestAnimationFrame(() => slice.refresh());
   if (mod.id === 'generator') requestAnimationFrame(() => generator.refresh());
   if (mod.id === 'repair') { printerSel.innerHTML = printerOptions(store.printer.id); viewer.setPlate(store.printer.volume); renderPanel(); }
   if (!mod.ready) soon.innerHTML = `<div class="soon"><div class="big">${mod.icon}</div><h2>${mod.title}</h2><p>${mod.desc}</p><h4>Geplant</h4><ul>${mod.plan.map((p) => `<li>${p}</li>`).join('')}</ul><p class="muted">Dieses Modul ist in Arbeit.</p></div>`;
@@ -62,7 +67,7 @@ store.on(() => { if (currentPage === 'purpose') purpose.refresh(); if (currentPa
 
 // ---------- Worker ----------
 const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-interface Obj { name: string; mesh: IndexedMesh; report: MeshReport; fixed?: { mesh: IndexedMesh; report: MeshReport; log: { steps: string[] } } }
+interface Obj { name: string; mesh: IndexedMesh; report: MeshReport; thick?: Thickness; fixed?: { mesh: IndexedMesh; report: MeshReport; log: { steps: string[] } } }
 let objects: Obj[] = [];
 let current = 0;
 let showFixed = false;
@@ -81,7 +86,7 @@ worker.onmessage = (ev) => {
     current = 0; showFixed = false;
     const sel = $<HTMLSelectElement>('object');
     sel.hidden = objects.length < 2;
-    sel.innerHTML = objects.map((o, i) => `<option value="${i}">${o.name}</option>`).join('');
+    sel.innerHTML = objects.map((o, i) => `<option value="${i}">${escH(o.name)}</option>`).join('');
     $('drop').hidden = true;
     update(true);
   } else if (d.type === 'repaired') {
@@ -161,13 +166,27 @@ function reportBlock(r: MeshReport) {
 function renderPanel() {
   const o = objects[current];
   if (!o) return;
-  let html = `<h3>${o.name}</h3><h4>${showFixed && o.fixed ? 'Nach der Reparatur' : 'Original'}</h4>`;
+  let html = `<h3>${escH(o.name)}</h3><h4>${showFixed && o.fixed ? 'Nach der Reparatur' : 'Original'}</h4>`;
   html += reportBlock(showFixed && o.fixed ? o.fixed.report : o.report);
   if (o.fixed) {
     html += `<h4>Reparatur-Protokoll</h4><ul class="log">${o.fixed.log.steps.map((s) => `<li>${s}</li>`).join('') || '<li>Keine Änderungen nötig</li>'}</ul>`;
     html += `<p class="muted">Tipp: 3MF behält die saubere Topologie. STL nur verwenden, wenn ein Programm kein 3MF kann.</p>`;
   }
+  const th = o.thick;
+  html += `<h4>Wandstärke (three-mesh-bvh)</h4>
+    <label class="inline"><b>Düse</b><select id="th-noz">${[0.2, 0.4, 0.6, 0.8].map((d) => `<option ${d === (th?.nozzle ?? 0.4) ? 'selected' : ''}>${d}</option>`).join('')}</select><button class="btn" id="th-run">${th ? 'Neu prüfen' : 'Wandstärke prüfen'}</button></label>
+    ${th ? `<div class="issue ${th.tooThin.length ? 'error' : th.thin.length ? 'warn' : 'ok'}">${th.tooThin.length ? `${fmt((th.tooThin.length / th.checked) * 100, 1)} % der Flächen dünner als ${fmt(th.nozzle, 1)} mm (rot) – werden nicht oder lückenhaft gedruckt.` : 'Keine Wand dünner als eine Linienbreite.'}${th.thin.length ? ` ${fmt((th.thin.length / th.checked) * 100, 1)} % unter ${fmt(th.nozzle * 2, 1)} mm (orange) – nur 1 Linie, wenig stabil.` : ''}</div>
+      <table class="stats"><tr><td>Dünnste Stelle</td><td>${fmt(th.min, 2)} mm</td></tr><tr><td>Typische Wand (Median)</td><td>${fmt(th.median, 2)} mm</td></tr></table>
+      <p class="muted">Abhilfe: dünne Stellen im CAD verdicken, kleinere Düse nehmen oder in Orca „Dünne Wände erkennen“ aktivieren.</p>` : '<p class="muted">Findet Stellen, die für die gewählte Düse zu dünn sind.</p>'}`;
   $('panel').innerHTML = html;
+  $('th-run').onclick = async () => {
+    const view = showFixed && o.fixed ? o.fixed : o;
+    busy('Wandstärke prüfen …');
+    o.thick = await wallThickness(view.mesh, +$<HTMLSelectElement>('th-noz').value, (f) => busy(`Wandstärke prüfen … ${Math.round(f * 100)} %`));
+    busy();
+    viewer.showColored(view.mesh, [[o.thick.thin, [0.95, 0.55, 0.15]], [o.thick.tooThin, [0.9, 0.15, 0.15]]], false);
+    renderPanel();
+  };
 }
 
 route();

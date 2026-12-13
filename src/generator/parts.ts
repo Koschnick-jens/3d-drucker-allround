@@ -1,15 +1,19 @@
 import type { ManifoldToplevel, Manifold, CrossSection as CS } from 'manifold-3d';
 import * as OT from 'opentype.js';
+import { brightness, resampleGray, heightfield } from './image3d';
 type Font = OT.Font;
 // ESM-Build (Vite) hat benannte Exporte, der UMD-Build in Node nur default.
 const parseFont: typeof OT.parse = (OT as unknown as { parse?: typeof OT.parse }).parse ?? (OT as unknown as { default: typeof OT }).default.parse;
 
 export interface Param { key: string; label: string; min: number; max: number; step: number; def: number; unit?: string }
 export interface TextParam { key: string; label: string; def: string }
+export interface ImgInput { bitmap: ImageBitmap; blob: Blob; depth?: { data: Uint8Array; width: number; height: number; channels: number } }
 export interface Gen {
   id: string; name: string; icon: string; desc: string; tip: string;
   params: Param[]; text?: TextParam[];
-  build: (w: ManifoldToplevel, p: Record<string, number>, t: Record<string, string>) => Promise<Manifold> | Manifold;
+  /** Generator braucht ein Foto; „relief“ zusätzlich die KI-Tiefenkarte. */
+  image?: 'litho' | 'relief';
+  build: (w: ManifoldToplevel, p: Record<string, number>, t: Record<string, string>, img?: ImgInput) => Promise<Manifold> | Manifold;
 }
 
 type V2 = [number, number];
@@ -71,7 +75,38 @@ async function textSection(w: ManifoldToplevel, text: string, size: number): Pro
   return cs.translate([-(b.min[0] + b.max[0]) / 2, -(b.min[1] + b.max[1]) / 2]);
 }
 
+/** Rastergröße aus Bildseitenverhältnis, Breite und Auflösung. */
+const grid = (img: ImageBitmap, width: number, res: number) => {
+  const gw = Math.max(8, Math.round(width / res) + 1), gh = Math.max(8, Math.round((width * img.height) / img.width / res) + 1);
+  return { gw, gh, pitch: width / (gw - 1) };
+};
+
 export const GENS: Gen[] = [
+  { id: 'litho', name: 'Lithophane aus Foto', icon: '🖼️', image: 'litho', desc: 'Foto wird zur Lichtbild-Platte: dunkle Stellen dick, helle dünn. Flach oder gebogen, mit Rahmen. Nach dem Prinzip von lithofun (MIT).', tip: 'Weißes PLA, aufrecht drucken (so ausgegeben), 100 % Infill bzw. 10 Wände, 0,12 mm Schichthöhe, langsam. Gegen Licht halten.',
+    params: [{ key: 'w', label: 'Breite', min: 40, max: 250, step: 5, def: 100, unit: 'mm' }, { key: 'tmin', label: 'Min. Dicke', min: 0.4, max: 2, step: 0.1, def: 0.8, unit: 'mm' }, { key: 'tmax', label: 'Max. Dicke', min: 1.5, max: 6, step: 0.1, def: 3, unit: 'mm' },
+      { key: 'frame', label: 'Rahmenbreite', min: 0, max: 10, step: 0.5, def: 3, unit: 'mm' }, { key: 'curve', label: 'Biegung', min: 0, max: 180, step: 10, def: 0, unit: '°' }, { key: 'res', label: 'Auflösung', min: 0.15, max: 0.6, step: 0.05, def: 0.3, unit: 'mm' }],
+    build: (w, p, _t, img) => {
+      if (!img) throw new Error('Bitte zuerst ein Foto wählen.');
+      const { gw, gh, pitch } = grid(img.bitmap, p.w, p.res);
+      const br = brightness(img.bitmap, gw, gh), h = new Float32Array(gw * gh), fr = Math.round(p.frame / pitch);
+      for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) {
+        const k = j * gw + i, edge = fr > 0 && (i < fr || j < fr || i >= gw - fr || j >= gh - fr);
+        h[k] = edge ? p.tmax + 0.6 : p.tmin + (1 - br[k]) * (p.tmax - p.tmin);
+      }
+      return heightfield(w, h, gw, gh, pitch, { mirror: true, upright: true, curveDeg: p.curve });
+    } },
+  { id: 'relief', name: 'Relief aus Foto (KI-Tiefe)', icon: '🗿', image: 'relief', desc: 'Die KI Depth Anything V2 schätzt die Tiefe im Foto – daraus wird ein Relief zum Hinlegen oder Aufhängen. Läuft im Browser, das Foto wird nicht hochgeladen.', tip: 'Liegend drucken, 0,12–0,16 mm Schichten, 3 Wände, 15 % Infill. Gut mit Farbwechsel nach Höhe (Bambu: „Farbwechsel hinzufügen“).',
+    params: [{ key: 'w', label: 'Breite', min: 40, max: 250, step: 5, def: 120, unit: 'mm' }, { key: 'base', label: 'Grundplatte', min: 0.6, max: 6, step: 0.2, def: 2, unit: 'mm' }, { key: 'depth', label: 'Relieftiefe', min: 1, max: 30, step: 0.5, def: 8, unit: 'mm' },
+      { key: 'inv', label: 'Tiefe umkehren (0/1)', min: 0, max: 1, step: 1, def: 0 }, { key: 'smooth', label: 'Glätten', min: 0, max: 4, step: 1, def: 1 }, { key: 'res', label: 'Auflösung', min: 0.2, max: 1, step: 0.05, def: 0.4, unit: 'mm' }],
+    build: (w, p, _t, img) => {
+      if (!img?.depth) throw new Error('Bitte zuerst ein Foto wählen.');
+      const { gw, gh, pitch } = grid(img.bitmap, p.w, p.res);
+      let d = resampleGray(img.depth.data, img.depth.width, img.depth.height, img.depth.channels, gw, gh);
+      for (let s = 0; s < p.smooth; s++) { const o = new Float32Array(d.length); for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) { let sum = 0, c = 0; for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const x = i + di, y = j + dj; if (x >= 0 && y >= 0 && x < gw && y < gh) { sum += d[y * gw + x]; c++; } } o[j * gw + i] = sum / c; } d = o; }
+      const h = new Float32Array(gw * gh);
+      for (let k = 0; k < h.length; k++) h[k] = p.base + (p.inv ? 1 - d[k] : d[k]) * p.depth;
+      return heightfield(w, h, gw, gh, pitch, { mirror: false, upright: false, curveDeg: 0 });
+    } },
   { id: 'box', name: 'Box mit Deckel', icon: '📦', desc: 'Aufbewahrungsbox mit Stülpdeckel, Ecken gerundet.', tip: 'PLA oder PETG, 3 Wände, 15 % Infill. Deckel liegt mit dem Rand nach oben.',
     params: [{ key: 'w', label: 'Breite', min: 20, max: 250, step: 1, def: 80, unit: 'mm' }, { key: 'd', label: 'Tiefe', min: 20, max: 250, step: 1, def: 60, unit: 'mm' }, { key: 'h', label: 'Höhe', min: 10, max: 200, step: 1, def: 40, unit: 'mm' },
       { key: 't', label: 'Wandstärke', min: 1.2, max: 5, step: 0.2, def: 2, unit: 'mm' }, { key: 'r', label: 'Eckenradius', min: 0, max: 20, step: 1, def: 5, unit: 'mm' }, { key: 'c', label: 'Deckelspiel', min: 0.1, max: 0.6, step: 0.05, def: 0.25, unit: 'mm' }],

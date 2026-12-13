@@ -389,3 +389,134 @@ Endschalter-, UART/SPI-, Heiz- und Lüfter-Pins) aus den generic-*.cfg- und
 sample-bigtreetech-ebb-canbus-v1.2.cfg-Vorlagen des Klipper-Projekts.
 Copyright (C) Kevin O'Connor und Klipper-Mitwirkende. Klipper selbst ist nicht
 Teil dieser App; Quelltext und Lizenz: https://github.com/Klipper3d/klipper
+
+
+================================================================
+Kiri:Moto / grid-apps (GridSpace) – MIT License – Slicer-Engine unter kiri/ (d138275bbe9d)
+https://github.com/GridSpace/grid-apps
+----------------------------------------------------------------
+Copyright 2014-2018 Stewart Allen <sa@grid.space>
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included
+in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+
+
+================================================================
+three-mesh-bvh – MIT License (Wandstärken-Prüfung)
+https://github.com/gkjohnson/three-mesh-bvh
+----------------------------------------------------------------
+MIT License
+
+Copyright (c) 2018 Garrett Johnson
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+================================================================
+gcode-preview – MIT License (G-Code-Vorschau)
+https://github.com/remcoder/gcode-preview
+----------------------------------------------------------------
+MIT License
+
+Copyright (c) 2017 Remco Veldkamp
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+================================================================
+SpoolmanDB – MIT License (Filamentdaten, SpoolmanDB (MIT) 8e391c1_2026-11-18)
+https://github.com/Donkie/SpoolmanDB
+----------------------------------------------------------------
+MIT License
+
+Copyright (c) 2024 Donkie
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+================================================================
+Transformers.js (@huggingface/transformers) – Apache License 2.0
+https://github.com/huggingface/transformers.js – Lizenztext siehe Apache-2.0 oben (manifold-3d)
+----------------------------------------------------------------
+
+
+================================================================
+ONNX Runtime Web – MIT License (KI-Laufzeit für Transformers.js)
+https://github.com/microsoft/onnxruntime – Copyright (c) Microsoft Corporation. Lizenz: MIT (Text wie oben)
+----------------------------------------------------------------
+
+
+================================================================
+Depth Anything V2 small (onnx-community/depth-anything-v2-small) – Apache License 2.0
+Wird nur bei Nutzung von „Relief aus Foto“ vom Browser bei Hugging Face geladen, nicht mit KoschiPrint ausgeliefert. https://github.com/DepthAnything/Depth-Anything-V2
+----------------------------------------------------------------
+
+
+================================================================
+lithofun (yomboprime) – MIT License
+https://github.com/yomboprime/lithofun – Vorbild für den Lithophane-Generator; es wurde kein Code übernommen.
+----------------------------------------------------------------
