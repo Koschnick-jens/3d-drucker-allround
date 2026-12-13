@@ -1,0 +1,143 @@
+import { Viewer } from './viewer';
+import { PRINTERS } from './printers';
+import { MODULES } from './modules';
+import { issues } from './mesh/analyze';
+import type { IndexedMesh, MeshReport } from './mesh/types';
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const fmt = (n: number, d = 0) => n.toLocaleString('de-DE', { maximumFractionDigits: d, minimumFractionDigits: d });
+
+// ---------- Menü ----------
+const menu = $('menu');
+for (const m of MODULES) {
+  const a = document.createElement('a');
+  a.href = '#' + m.id;
+  a.innerHTML = `<span>${m.icon}</span>${m.title}${m.ready ? '' : '<em>bald</em>'}`;
+  menu.appendChild(a);
+}
+function route() {
+  const id = location.hash.slice(1) || 'repair';
+  const mod = MODULES.find((m) => m.id === id) ?? MODULES[0];
+  menu.querySelectorAll('a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === '#' + mod.id));
+  $('page-repair').hidden = mod.id !== 'repair';
+  const soon = $('page-soon');
+  soon.hidden = mod.id === 'repair';
+  if (!mod.ready) soon.innerHTML = `<div class="soon"><div class="big">${mod.icon}</div><h2>${mod.title}</h2><p>${mod.desc}</p><h4>Geplant</h4><ul>${mod.plan.map((p) => `<li>${p}</li>`).join('')}</ul><p class="muted">Dieses Modul ist in Arbeit.</p></div>`;
+}
+addEventListener('hashchange', route);
+route();
+
+// ---------- Drucker ----------
+const printerSel = $<HTMLSelectElement>('printer');
+printerSel.innerHTML = PRINTERS.map((p) => `<option value="${p.id}">${p.name} (${p.volume.join('×')} mm)</option>`).join('');
+const viewer = new Viewer($('viewer'));
+const printer = () => PRINTERS.find((p) => p.id === printerSel.value)!;
+printerSel.onchange = () => { viewer.setPlate(printer().volume); renderPanel(); };
+viewer.setPlate(printer().volume);
+
+// ---------- Worker ----------
+const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+interface Obj { name: string; mesh: IndexedMesh; report: MeshReport; fixed?: { mesh: IndexedMesh; report: MeshReport; log: { steps: string[] } } }
+let objects: Obj[] = [];
+let current = 0;
+let showFixed = false;
+let fileName = 'modell';
+
+const busy = (msg?: string) => { $('busy').hidden = !msg; $('busy-msg').textContent = msg ?? ''; };
+
+worker.onmessage = (ev) => {
+  const d = ev.data;
+  if (d.type === 'progress') busy(d.msg);
+  else if (d.type === 'error') { busy(); alertBox(d.msg); }
+  else if (d.type === 'loaded') {
+    busy();
+    objects = d.objects;
+    current = 0; showFixed = false;
+    const sel = $<HTMLSelectElement>('object');
+    sel.hidden = objects.length < 2;
+    sel.innerHTML = objects.map((o, i) => `<option value="${i}">${o.name}</option>`).join('');
+    $('drop').hidden = true;
+    update(true);
+  } else if (d.type === 'repaired') {
+    busy();
+    objects[d.index].fixed = { mesh: d.mesh, report: d.report, log: d.log };
+    showFixed = true;
+    update(false);
+  } else if (d.type === 'exported') {
+    busy();
+    const blob = new Blob([d.bytes], { type: d.format === 'stl' ? 'model/stl' : 'model/3mf' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${fileName.replace(/\.[^.]+$/, '')}_repariert.${d.format}`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+};
+
+function alertBox(msg: string) {
+  $('panel').insertAdjacentHTML('afterbegin', `<div class="issue error">${msg}</div>`);
+}
+
+async function loadFile(f: File) {
+  fileName = f.name;
+  busy('Datei lesen …');
+  const buf = await f.arrayBuffer();
+  worker.postMessage({ type: 'load', name: f.name, buffer: buf }, [buf]);
+}
+$<HTMLInputElement>('file').onchange = (e) => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) loadFile(f); };
+const vEl = $('viewer');
+vEl.ondragover = (e) => { e.preventDefault(); vEl.classList.add('over'); };
+vEl.ondragleave = () => vEl.classList.remove('over');
+vEl.ondrop = (e) => { e.preventDefault(); vEl.classList.remove('over'); const f = e.dataTransfer?.files[0]; if (f) loadFile(f); };
+$<HTMLSelectElement>('object').onchange = (e) => { current = +(e.target as HTMLSelectElement).value; showFixed = !!objects[current].fixed; update(true); };
+
+$('btn-repair').onclick = () => { busy('Reparatur startet …'); worker.postMessage({ type: 'repair', index: current }); };
+$('btn-view').onclick = () => { showFixed = !showFixed; update(false); };
+$('btn-3mf').onclick = () => worker.postMessage({ type: 'export', index: current, format: '3mf' });
+$('btn-stl').onclick = () => worker.postMessage({ type: 'export', index: current, format: 'stl' });
+
+function update(recenter: boolean) {
+  const o = objects[current];
+  if (!o) return;
+  const view = showFixed && o.fixed ? o.fixed : o;
+  viewer.show(view.mesh, view.report.problemLines, view.report.flippedTris, recenter);
+  ($('btn-repair') as HTMLButtonElement).disabled = false;
+  ($('btn-view') as HTMLButtonElement).disabled = !o.fixed;
+  ($('btn-3mf') as HTMLButtonElement).disabled = false;
+  ($('btn-stl') as HTMLButtonElement).disabled = false;
+  $('btn-view').textContent = showFixed ? 'Original zeigen' : 'Repariert zeigen';
+  renderPanel();
+}
+
+function reportBlock(r: MeshReport) {
+  const s = r.bbox.size;
+  const pr = printer();
+  const fits = s[0] <= pr.volume[0] && s[1] <= pr.volume[1] && s[2] <= pr.volume[2];
+  const fitsRot = !fits && s[1] <= pr.volume[0] && s[0] <= pr.volume[1] && s[2] <= pr.volume[2];
+  const list = issues(r).map((i) => `<div class="issue ${i.level}">${i.text}</div>`).join('');
+  return `${list}
+  <div class="issue ${fits || fitsRot ? 'ok' : 'error'}">${fits ? `Passt auf den ${pr.name}` : fitsRot ? `Passt auf den ${pr.name}, wenn um 90° gedreht` : `Zu groß für den ${pr.name} (${pr.volume.join('×')} mm)`}</div>
+  <table class="stats">
+    <tr><td>Größe</td><td>${fmt(s[0], 1)} × ${fmt(s[1], 1)} × ${fmt(s[2], 1)} mm</td></tr>
+    <tr><td>Volumen</td><td>${fmt(r.volume / 1000, 1)} cm³</td></tr>
+    <tr><td>Oberfläche</td><td>${fmt(r.area / 100, 1)} cm²</td></tr>
+    <tr><td>Dreiecke</td><td>${fmt(r.triangles)}</td></tr>
+    <tr><td>Körper (Shells)</td><td>${r.shells}</td></tr>
+    <tr><td>Non-manifold edges</td><td>${r.nonManifoldEdges}</td></tr>
+    <tr><td>Offene Kanten / Löcher</td><td>${r.boundaryEdges} / ${r.holes}</td></tr>
+    <tr><td>Überhang > 45°</td><td>${fmt(r.area ? (r.overhangArea / r.area) * 100 : 0, 1)} %</td></tr>
+    <tr><td>Gewicht ca. (PLA 1,24 g/cm³, massiv)</td><td>${fmt((r.volume / 1000) * 1.24, 0)} g</td></tr>
+  </table>`;
+}
+
+function renderPanel() {
+  const o = objects[current];
+  if (!o) return;
+  let html = `<h3>${o.name}</h3><h4>${showFixed && o.fixed ? 'Nach der Reparatur' : 'Original'}</h4>`;
+  html += reportBlock(showFixed && o.fixed ? o.fixed.report : o.report);
+  if (o.fixed) {
+    html += `<h4>Reparatur-Protokoll</h4><ul class="log">${o.fixed.log.steps.map((s) => `<li>${s}</li>`).join('') || '<li>Keine Änderungen nötig</li>'}</ul>`;
+    html += `<p class="muted">Tipp: 3MF behält die saubere Topologie. STL nur verwenden, wenn ein Programm kein 3MF kann.</p>`;
+  }
+  $('panel').innerHTML = html;
+}

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🧊</text></svg>" />
+  <title>PrintLab – 3D-Druck optimieren</title>
+  <link rel="stylesheet" href="./src/style.css" />
+</head>
+<body>
+  <aside class="nav">
+    <div class="brand">Print<span>Lab</span></div>
+    <nav id="menu"></nav>
+    <div class="nav-foot">Läuft komplett im Browser – deine Modelle verlassen den Rechner nicht.</div>
+  </aside>
+  <main>
+    <section id="page-repair" class="page">
+      <div class="toolbar">
+        <label class="btn primary">Modell laden (STL, OBJ, 3MF)<input id="file" type="file" accept=".stl,.obj,.3mf" hidden /></label>
+        <select id="object" hidden></select>
+        <select id="printer"></select>
+        <span class="spacer"></span>
+        <button id="btn-repair" class="btn" disabled>Automatisch reparieren</button>
+        <button id="btn-view" class="btn" disabled>Vorher / Nachher</button>
+        <button id="btn-3mf" class="btn" disabled>3MF speichern</button>
+        <button id="btn-stl" class="btn" disabled>STL speichern</button>
+      </div>
+      <div class="work">
+        <div id="viewer" class="viewer">
+          <div id="drop" class="drop">Datei hier ablegen<br /><small>oder oben „Modell laden“</small></div>
+          <div id="busy" class="busy" hidden><div class="spinner"></div><span id="busy-msg"></span></div>
+          <div class="legend"><i class="r"></i> Fehlerkanten / falsch orientierte Flächen</div>
+        </div>
+        <div id="panel" class="panel">
+          <h3>Modellprüfung</h3>
+          <p class="muted">Lade ein Modell, um es auf non-manifold edges, Löcher, umgekehrte Flächen, doppelte Dreiecke und Überhänge zu prüfen.</p>
+        </div>
+      </div>
+    </section>
+    <section id="page-soon" class="page" hidden></section>
+  </main>
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>

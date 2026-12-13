@@ -1,0 +1,102 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import type { IndexedMesh } from './mesh/types';
+
+/** 3D-Vorschau mit Druckbett, Z nach oben wie im Slicer. */
+export class Viewer {
+  private renderer: THREE.WebGLRenderer;
+  private scene = new THREE.Scene();
+  private camera: THREE.PerspectiveCamera;
+  private controls: OrbitControls;
+  private model = new THREE.Group();
+  private plate = new THREE.Group();
+  private problems: THREE.LineSegments | null = null;
+  private offset = new THREE.Vector3();
+
+  constructor(private el: HTMLElement) {
+    THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
+    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    el.appendChild(this.renderer.domElement);
+    this.scene.background = new THREE.Color(0x1d2127);
+    this.camera = new THREE.PerspectiveCamera(40, 1, 1, 5000);
+    this.camera.up.set(0, 0, 1);
+    this.camera.position.set(300, -350, 280);
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.enableDamping = true;
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.6));
+    const dir = new THREE.DirectionalLight(0xffffff, 2.2);
+    dir.position.set(200, -300, 500);
+    this.scene.add(dir, this.plate, this.model);
+    new ResizeObserver(() => this.resize()).observe(el);
+    this.resize();
+    const loop = () => { this.controls.update(); this.renderer.render(this.scene, this.camera); requestAnimationFrame(loop); };
+    loop();
+  }
+
+  private resize() {
+    const w = this.el.clientWidth, h = this.el.clientHeight || 1;
+    this.renderer.setSize(w, h);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  setPlate(size: [number, number, number]) {
+    this.plate.clear();
+    const [w, d] = size;
+    const plane = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ color: 0x2b3138, roughness: 0.9 }));
+    plane.position.z = -0.05;
+    this.plate.add(plane);
+    const grid = new THREE.GridHelper(Math.max(w, d), Math.round(Math.max(w, d) / 10), 0x4a525c, 0x353b43);
+    grid.rotation.x = Math.PI / 2;
+    this.plate.add(grid);
+    const box = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(...size)), new THREE.LineBasicMaterial({ color: 0x3d6b8c, transparent: true, opacity: 0.35 }));
+    box.position.z = size[2] / 2;
+    this.plate.add(box);
+  }
+
+  show(mesh: IndexedMesh, problemLines?: Float32Array, flippedTris?: Uint32Array, recenter = true) {
+    this.model.clear();
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3));
+    g.setIndex(new THREE.BufferAttribute(mesh.indices, 1));
+    g.computeBoundingBox();
+    const bb = g.boundingBox!;
+    if (recenter) this.offset.set(-(bb.min.x + bb.max.x) / 2, -(bb.min.y + bb.max.y) / 2, -bb.min.z);
+    // Fehlerhafte Dreiecke rot einfärben
+    const ng = g.toNonIndexed();
+    ng.computeVertexNormals();
+    const colors = new Float32Array(ng.attributes.position.count * 3).fill(0.85);
+    for (let i = 0; i < colors.length; i += 3) { colors[i] = 0.85; colors[i + 1] = 0.66; colors[i + 2] = 0.25; }
+    if (flippedTris) for (const t of flippedTris) for (let k = 0; k < 3; k++) colors.set([0.9, 0.15, 0.15], (t * 3 + k) * 3);
+    ng.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const m = new THREE.Mesh(ng, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.1, side: THREE.DoubleSide }));
+    m.position.copy(this.offset);
+    this.model.add(m);
+    if (problemLines && problemLines.length) {
+      const lg = new THREE.BufferGeometry();
+      lg.setAttribute('position', new THREE.BufferAttribute(problemLines, 3));
+      this.problems = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0xff2d2d, depthTest: false }));
+      this.problems.renderOrder = 10;
+      this.problems.position.copy(this.offset);
+      this.model.add(this.problems);
+      // Marker, damit auch einzelne Kanten in großen Modellen sichtbar sind
+      const n = problemLines.length / 6;
+      const mid = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) mid[i * 3 + k] = (problemLines[i * 6 + k] + problemLines[i * 6 + 3 + k]) / 2;
+      const pg = new THREE.BufferGeometry();
+      pg.setAttribute('position', new THREE.BufferAttribute(mid, 3));
+      const pts = new THREE.Points(pg, new THREE.PointsMaterial({ color: 0xff2d2d, size: 7, sizeAttenuation: false, depthTest: false }));
+      pts.renderOrder = 11;
+      pts.position.copy(this.offset);
+      this.model.add(pts);
+    }
+    if (recenter) {
+      const s = bb.getSize(new THREE.Vector3());
+      const r = Math.max(s.x, s.y, s.z);
+      this.controls.target.set(0, 0, s.z / 2);
+      this.camera.position.set(r * 1.3, -r * 1.6, r * 1.2 + s.z / 2);
+    }
+    g.dispose();
+  }
+}

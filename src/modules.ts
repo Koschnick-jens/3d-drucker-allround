@@ -1,0 +1,12 @@
+export interface AppModule { id: string; title: string; icon: string; ready: boolean; desc: string; plan: string[] }
+
+export const MODULES: AppModule[] = [
+  { id: 'repair', title: 'Prüfen & Reparieren', icon: '🩺', ready: true, desc: 'Modell laden, Fehler finden und automatisch reparieren.', plan: [] },
+  { id: 'purpose', title: 'Einsatzzweck optimieren', icon: '🎯', ready: false, desc: 'Deko oder mechanisches Bauteil – Ausrichtung, Wände, Naht und Verstärkungen passend zum Zweck.', plan: ['Ausrichtung nach Oberfläche (Deko) oder Lastrichtung (Mechanik)', 'Wandanzahl, Top/Bottom und Naht-Position', 'Verstärkungszonen an Bohrungen und dünnen Stellen als Modifier'] },
+  { id: 'support', title: 'Stützen optimieren', icon: '🌲', ready: false, desc: 'Überhang-Analyse und leicht lösbare Stützen.', plan: ['Baum- vs. Normalstützen je Geometrie', 'Z-Abstand und Interface je Filament', 'Support-Blocker/-Enforcer in die 3MF schreiben'] },
+  { id: 'infill', title: 'Infill je Bereich', icon: '🧱', ready: false, desc: 'Bereiche markieren und Infill-Muster und Dichte je Bereich festlegen.', plan: ['Automatische Erkennung von Schraubenlöchern und Lastpfaden', 'Modifier-Volumen mit eigenem Infill', 'Export für Bambu Studio und OrcaSlicer'] },
+  { id: 'filament', title: 'Filament-Berater', icon: '🧵', ready: false, desc: 'Empfehlung mit ausführlicher Begründung für FDM und Resin.', plan: ['Temperatur, Festigkeit, Zähigkeit, UV, Kriechen', 'Passend zu P1S und K1 Max (geschlossen)', 'Resin-Typen für Mars 2 und Photon Mono M7'] },
+  { id: 'generator', title: 'Generatoren', icon: '✨', ready: false, desc: 'Eigene Teile erzeugen: Boxen, Halter, Zahnräder, Schilder, Kalibrierteile.', plan: ['Parametrische Generatoren (JSCAD/Manifold)', 'Später optional KI Text/Bild zu 3D'] },
+  { id: 'builder', title: 'Drucker-Baukasten', icon: '🛠️', ready: false, desc: 'Eigenen Drucker zusammenstellen: Bauform, Vorgaben, Komponenten mit Preisen, Teileliste, Klipper.', plan: ['Bauform → Vorgaben → Komponente für Komponente (max. 10 Optionen)', 'Grafische Darstellung und Teileliste mit Bezugsquellen', 'Druckbare Teile und fertige printer.cfg'] },
+  { id: 'klipper', title: 'Drucker & Klipper optimieren', icon: '⚙️', ready: false, desc: 'Vorhandenen Drucker wählen, Umbauten planen, Klipper-Config erzeugen.', plan: ['printer.cfg-Generator je Board', 'Input Shaper, Pressure Advance, Bed Mesh, Makros', 'Umbau-Vorschläge (Board, Verstärkungen)'] },
+];

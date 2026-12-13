@@ -1,0 +1,143 @@
+import { unzipSync, strFromU8 } from 'fflate';
+import type { IndexedMesh } from '../mesh/types';
+
+export interface LoadedObject { name: string; mesh: IndexedMesh }
+
+export function parseFile(name: string, data: ArrayBuffer): LoadedObject[] {
+  const ext = name.toLowerCase().split('.').pop();
+  if (ext === 'stl') return [{ name, mesh: parseSTL(data) }];
+  if (ext === 'obj') return [{ name, mesh: parseOBJ(new TextDecoder().decode(data)) }];
+  if (ext === '3mf') return parse3MF(new Uint8Array(data));
+  throw new Error(`Dateiformat .${ext} wird nicht unterstützt (STL, OBJ, 3MF).`);
+}
+
+// ---------- STL ----------
+export function parseSTL(buf: ArrayBuffer): IndexedMesh {
+  const dv = new DataView(buf);
+  if (buf.byteLength >= 84) {
+    const n = dv.getUint32(80, true);
+    if (84 + n * 50 === buf.byteLength) {
+      const pos = new Float32Array(n * 9);
+      for (let i = 0; i < n; i++) {
+        const o = 84 + i * 50 + 12;
+        for (let k = 0; k < 9; k++) pos[i * 9 + k] = dv.getFloat32(o + k * 4, true);
+      }
+      return { positions: pos, indices: seq(n * 3) };
+    }
+  }
+  const text = new TextDecoder().decode(buf);
+  const re = /vertex\s+([-+\d.eE]+)\s+([-+\d.eE]+)\s+([-+\d.eE]+)/g;
+  const out: number[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text))) out.push(+m[1], +m[2], +m[3]);
+  if (!out.length) throw new Error('STL enthält keine Dreiecke.');
+  return { positions: new Float32Array(out), indices: seq(out.length / 3) };
+}
+
+const seq = (n: number) => { const a = new Uint32Array(n); for (let i = 0; i < n; i++) a[i] = i; return a; };
+
+// ---------- OBJ ----------
+export function parseOBJ(text: string): IndexedMesh {
+  const pos: number[] = [];
+  const idx: number[] = [];
+  for (const line of text.split('\n')) {
+    const t = line.trim().split(/\s+/);
+    if (t[0] === 'v') pos.push(+t[1], +t[2], +t[3]);
+    else if (t[0] === 'f') {
+      const nv = pos.length / 3;
+      const f = t.slice(1).map((s) => { const i = parseInt(s.split('/')[0], 10); return i < 0 ? nv + i : i - 1; });
+      for (let i = 1; i + 1 < f.length; i++) idx.push(f[0], f[i], f[i + 1]);
+    }
+  }
+  return { positions: new Float32Array(pos), indices: new Uint32Array(idx) };
+}
+
+// ---------- 3MF (inkl. Bambu Studio / OrcaSlicer Projektdateien mit Komponenten) ----------
+type Mat = number[]; // 12 Werte laut 3MF-Spezifikation
+const IDENT: Mat = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
+const parseMat = (s?: string | null): Mat => (s ? s.trim().split(/\s+/).map(Number) : IDENT);
+const mul = (a: Mat, b: Mat): Mat => {
+  // erst a, dann b (Zeilenvektor-Konvention: p' = p * a * b)
+  const r: Mat = new Array(12).fill(0);
+  for (let i = 0; i < 4; i++)
+    for (let j = 0; j < 3; j++) {
+      let s = i === 3 ? b[9 + j] : 0;
+      for (let k = 0; k < 3; k++) s += a[i * 3 + k] * b[k * 3 + j];
+      r[i * 3 + j] = s;
+    }
+  return r;
+};
+
+interface ObjDef { name: string; verts?: Float32Array; tris?: Uint32Array; comps: { id: string; path: string; m: Mat }[] }
+
+const attr = (tag: string, name: string) => {
+  const m = new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(tag);
+  return m ? m[1] : null;
+};
+
+function parseModelXml(xml: string, path: string, store: Map<string, ObjDef>) {
+  const objRe = /<object\b([^>]*)>([\s\S]*?)<\/object>/g;
+  let om: RegExpExecArray | null;
+  while ((om = objRe.exec(xml))) {
+    const head = om[1], body = om[2];
+    const id = attr(head, 'id')!;
+    const def: ObjDef = { name: attr(head, 'name') ?? `Objekt ${id}`, comps: [] };
+    const vStart = body.indexOf('<vertices');
+    if (vStart >= 0) {
+      const verts: number[] = [];
+      const vr = /<vertex\s+x="([^"]+)"\s+y="([^"]+)"\s+z="([^"]+)"/g;
+      vr.lastIndex = vStart;
+      let vm: RegExpExecArray | null;
+      const vEnd = body.indexOf('</vertices>');
+      while ((vm = vr.exec(body)) && vm.index < vEnd) verts.push(+vm[1], +vm[2], +vm[3]);
+      const tris: number[] = [];
+      const tr = /<triangle\s+v1="(\d+)"\s+v2="(\d+)"\s+v3="(\d+)"/g;
+      tr.lastIndex = vEnd;
+      let tm: RegExpExecArray | null;
+      while ((tm = tr.exec(body))) tris.push(+tm[1], +tm[2], +tm[3]);
+      def.verts = new Float32Array(verts);
+      def.tris = new Uint32Array(tris);
+    }
+    const cr = /<component\b([^>]*)\/?>/g;
+    let cm: RegExpExecArray | null;
+    while ((cm = cr.exec(body))) {
+      def.comps.push({ id: attr(cm[1], 'objectid')!, path: (attr(cm[1], 'p:path') ?? path).replace(/^\//, ''), m: parseMat(attr(cm[1], 'transform')) });
+    }
+    store.set(path + '#' + id, def);
+  }
+}
+
+export function parse3MF(bytes: Uint8Array): LoadedObject[] {
+  const files = unzipSync(bytes, { filter: (f) => f.name.toLowerCase().endsWith('.model') });
+  const store = new Map<string, ObjDef>();
+  for (const [p, data] of Object.entries(files)) parseModelXml(strFromU8(data), p, store);
+  const rootPath = Object.keys(files).find((p) => p.toLowerCase() === '3d/3dmodel.model') ?? Object.keys(files)[0];
+  const rootXml = strFromU8(files[rootPath]);
+  const out: LoadedObject[] = [];
+  const itemRe = /<item\b([^>]*)\/?>/g;
+  let im: RegExpExecArray | null;
+  while ((im = itemRe.exec(rootXml))) {
+    const id = attr(im[1], 'objectid')!;
+    const path = (attr(im[1], 'p:path') ?? rootPath).replace(/^\//, '');
+    const pos: number[] = [];
+    const idx: number[] = [];
+    const visit = (key: string, m: Mat, depth: number) => {
+      const def = store.get(key);
+      if (!def || depth > 16) return;
+      if (def.verts && def.tris) {
+        const base = pos.length / 3;
+        const v = def.verts;
+        for (let i = 0; i < v.length; i += 3) {
+          const x = v[i], y = v[i + 1], z = v[i + 2];
+          pos.push(x * m[0] + y * m[3] + z * m[6] + m[9], x * m[1] + y * m[4] + z * m[7] + m[10], x * m[2] + y * m[5] + z * m[8] + m[11]);
+        }
+        for (let i = 0; i < def.tris.length; i++) idx.push(def.tris[i] + base);
+      }
+      for (const c of def.comps) visit(c.path + '#' + c.id, mul(c.m, m), depth + 1);
+    };
+    visit(path + '#' + id, parseMat(attr(im[1], 'transform')), 0);
+    if (idx.length) out.push({ name: store.get(path + '#' + id)?.name ?? `Objekt ${id}`, mesh: { positions: new Float32Array(pos), indices: new Uint32Array(idx) } });
+  }
+  if (!out.length) throw new Error('In der 3MF wurden keine Netze gefunden.');
+  return out;
+}
