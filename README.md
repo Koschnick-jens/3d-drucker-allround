@@ -1,4 +1,4 @@
-# PrintLab – 3D-Druck optimieren
+# KoschiPrint – 3D-Druck optimieren
 
 Web-App für koschi-tester.de: Modelle prüfen, reparieren und für den Einsatzzweck optimieren, Generatoren, Drucker-Baukasten und Klipper-Configs. Läuft komplett im Browser (keine Uploads auf einen Server).
 
@@ -17,7 +17,7 @@ npx tsx scripts/test-golum.ts pfad/zum/modell.3mf   # Prüfung + Reparatur in de
 ```
 
 ## Deploy
-`dist/` ist rein statisch und läuft in jedem Unterordner (z. B. `koschi-tester.de/printlab/`). Inhalt von `dist/` per bestehendem Deploy-Skript hochladen.
+`dist/` ist rein statisch und läuft in jedem Unterordner (z. B. `koschi-tester.de/koschiprint/`). Inhalt von `dist/` per bestehendem Deploy-Skript hochladen.
 
 ## Lizenzen der Bausteine
 three.js (MIT), manifold-3d (Apache-2.0), fflate (MIT).

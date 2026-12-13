@@ -5,7 +5,7 @@ export function toBinarySTL(m: IndexedMesh): Uint8Array {
   const nt = m.indices.length / 3;
   const buf = new ArrayBuffer(84 + nt * 50);
   const dv = new DataView(buf);
-  const head = 'PrintLab repariert';
+  const head = 'KoschiPrint repariert';
   for (let i = 0; i < head.length; i++) dv.setUint8(i, head.charCodeAt(i));
   dv.setUint32(80, nt, true);
   const p = m.positions;
@@ -23,10 +23,10 @@ export function toBinarySTL(m: IndexedMesh): Uint8Array {
 }
 
 /** Schlanke 3MF – öffnet sich in Bambu Studio und OrcaSlicer. 3MF erhält die Topologie, STL nicht. */
-export function to3MF(m: IndexedMesh, name = 'PrintLab'): Uint8Array {
+export function to3MF(m: IndexedMesh, name = 'KoschiPrint'): Uint8Array {
   const p = m.positions;
   const parts: string[] = [];
-  parts.push(`<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="de-DE" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n<metadata name="Application">PrintLab</metadata>\n<resources>\n<object id="1" name="${name.replace(/[<&"]/g, '')}" type="model"><mesh><vertices>\n`);
+  parts.push(`<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="de-DE" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n<metadata name="Application">KoschiPrint</metadata>\n<resources>\n<object id="1" name="${name.replace(/[<&"]/g, '')}" type="model"><mesh><vertices>\n`);
   let chunk = '';
   for (let i = 0; i < p.length; i += 3) {
     chunk += `<vertex x="${+p[i].toFixed(5)}" y="${+p[i + 1].toFixed(5)}" z="${+p[i + 2].toFixed(5)}"/>\n`;
