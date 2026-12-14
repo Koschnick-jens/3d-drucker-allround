@@ -126,7 +126,7 @@ export function mountLibrary(root: HTMLElement, openInRepair: (f: File) => void)
       ['SHA-256', r.hash ? `<code title="${r.hash}">${r.hash.slice(0, 16)}…</code>` : undefined],
     ];
     const u = thumbUrl(r);
-    const canOpen = ['stl', 'obj', '3mf'].includes(r.ext);
+    const canOpen = ['stl', 'obj', '3mf', 'glb'].includes(r.ext);
     return `${u ? `<img class="lbig" src="${u}" alt="">` : ''}
       <h3 style="word-break:break-word">${esc(m.title || r.name)}</h3>
       ${r.missing ? '<div class="issue warn">Beim letzten Scan nicht mehr gefunden (verschoben oder gelöscht).</div>' : ''}

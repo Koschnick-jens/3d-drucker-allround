@@ -1,6 +1,6 @@
 import type { ManifoldToplevel, Manifold, CrossSection as CS } from 'manifold-3d';
 import * as OT from 'opentype.js';
-import { brightness, resampleGray, heightfield } from './image3d';
+import { brightness, resampleGray, heightfield, maskContours } from './image3d';
 type Font = OT.Font;
 // ESM-Build (Vite) hat benannte Exporte, der UMD-Build in Node nur default.
 const parseFont: typeof OT.parse = (OT as unknown as { parse?: typeof OT.parse }).parse ?? (OT as unknown as { default: typeof OT }).default.parse;
@@ -107,6 +107,50 @@ export const GENS: Gen[] = [
       for (let s = 0; s < p.smooth; s++) { const o = new Float32Array(d.length); for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) { let sum = 0, c = 0; for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const x = i + di, y = j + dj; if (x >= 0 && y >= 0 && x < gw && y < gh) { sum += d[y * gw + x]; c++; } } o[j * gw + i] = sum / c; } d = o; }
       const h = new Float32Array(gw * gh);
       for (let k = 0; k < h.length; k++) h[k] = p.base + (p.inv ? 1 - d[k] : d[k]) * p.depth;
+      return heightfield(w, h, gw, gh, pitch, { mirror: false, upright: false, curveDeg: 0 });
+    } },
+  { id: 'contour', name: 'Bild → Ausstecher / Stempel / Schild', icon: '✂️', image: 'litho', desc: 'Umriss aus einem Bild (Logo, Zeichnung, Silhouette): dunkle Flächen werden zur Form, „Breite“ ist die Breite der Form. Art: 0 = Schild/Silhouette, 1 = Stempel (gespiegelt), 2 = Ausstecher, 3 = Schablone.', tip: 'Klare Schwarz-Weiß-Bilder funktionieren am besten. Ausstecher in PLA/PETG, nur für Teig (lebensmittelecht ist FDM nicht dauerhaft). Stempel: Platte auf einen Holzklotz kleben.',
+    params: [{ key: 'mode', label: 'Art (0–3)', min: 0, max: 3, step: 1, def: 0 }, { key: 'w', label: 'Breite', min: 20, max: 250, step: 1, def: 80, unit: 'mm' }, { key: 'thr', label: 'Schwelle hell/dunkel', min: 0.1, max: 0.9, step: 0.05, def: 0.5 },
+      { key: 'inv', label: 'Umkehren (0/1)', min: 0, max: 1, step: 1, def: 0 }, { key: 'h', label: 'Höhe', min: 0.6, max: 30, step: 0.2, def: 3, unit: 'mm' }, { key: 'base', label: 'Grundplatte', min: 0, max: 6, step: 0.2, def: 0, unit: 'mm' },
+      { key: 'wall', label: 'Wand (Ausstecher)', min: 0.8, max: 3, step: 0.1, def: 1.2, unit: 'mm' }, { key: 'res', label: 'Auflösung', min: 0.2, max: 1, step: 0.05, def: 0.4, unit: 'mm' }],
+    build: (w, p, _t, img) => {
+      if (!img) throw new Error('Bitte zuerst ein Bild wählen.');
+      const { gw, gh, pitch } = grid(img.bitmap, p.w, p.res);
+      const br = brightness(img.bitmap, gw, gh), mask = new Uint8Array(gw * gh);
+      for (let k = 0; k < mask.length; k++) mask[k] = (p.inv ? br[k] > p.thr : br[k] < p.thr) ? 1 : 0;
+      let cs = w.CrossSection.evenOdd(maskContours(mask, gw, gh, pitch, p.mode === 1));
+      // Treppen glätten und Krümel entfernen
+      cs = cs.offset(-pitch * 0.6, 'Round').offset(pitch * 0.6, 'Round').simplify(pitch * 0.15);
+      const parts = cs.decompose().filter((c) => c.area() > 16 * pitch * pitch);
+      if (!parts.length) throw new Error('Keine Form erkannt – Schwelle ändern oder „Umkehren“ probieren.');
+      cs = w.CrossSection.union(parts);
+      const b = cs.bounds(), cx = (b.min[0] + b.max[0]) / 2, cy = (b.min[1] + b.max[1]) / 2;
+      // Breite = Breite der Form (nicht des ganzen Bildes)
+      const sc = p.w / Math.max(1e-6, b.max[0] - b.min[0]);
+      cs = cs.translate([-cx, -cy]).scale([sc, sc]);
+      const bw = (b.max[0] - b.min[0]) * sc, bh = (b.max[1] - b.min[1]) * sc;
+      const plate = (m: number, t: number) => rrect(w, bw + 2 * m, bh + 2 * m, 3).extrude(t);
+      if (p.mode === 2) {
+        // Ausstecher: nur Außenkonturen, Wand + Kragen
+        const outer = w.CrossSection.union(cs.decompose().map((c) => { const polys = c.toPolygons(); const area = (q: V2[]) => Math.abs(q.reduce((s, v, i) => { const n = q[(i + 1) % q.length]; return s + v[0] * n[1] - n[0] * v[1]; }, 0)); return new w.CrossSection([polys.reduce((a, q) => (area(q as V2[]) > area(a as V2[]) ? q : a))]); }));
+        const wallCs = outer.offset(p.wall, 'Round').subtract(outer);
+        const flange = outer.offset(p.wall + 3, 'Round').subtract(outer).extrude(1.2);
+        return wallCs.extrude(Math.max(p.h, 8)).add(flange);
+      }
+      if (p.mode === 3) return plate(8, Math.max(0.8, p.h)).subtract(cs.extrude(p.h + 2).translate([0, 0, -1]));
+      const base = p.mode === 1 ? Math.max(p.base, 3) : p.base;
+      const relief = cs.extrude(p.h).translate([0, 0, base]);
+      return base > 0 ? plate(p.mode === 1 ? 2 : 4, base).add(relief) : relief;
+    } },
+  { id: 'layers', name: 'Farbschicht-Bild (HueForge-Art)', icon: '🎨', image: 'litho', desc: 'Foto wird in 2–5 Helligkeitsstufen zerlegt. Jede Stufe liegt höher – mit Farbwechsel nach Höhe entsteht ein mehrfarbiges Bild (dunkel unten, hell oben).', tip: 'Flach drucken, Schichthöhe so wählen, dass „Höhe je Stufe“ ein Vielfaches ist (z. B. 0,2 mm). Farbwechsel-Höhen stehen oben – in Bambu Studio/Orca per Rechtsklick auf die Schicht „Farbwechsel hinzufügen“ oder AMS.',
+    params: [{ key: 'w', label: 'Breite', min: 40, max: 250, step: 5, def: 120, unit: 'mm' }, { key: 'levels', label: 'Farben', min: 2, max: 5, step: 1, def: 3 }, { key: 'base', label: 'Grundplatte (Farbe 1)', min: 0.6, max: 4, step: 0.2, def: 1.2, unit: 'mm' },
+      { key: 'step', label: 'Höhe je Stufe', min: 0.2, max: 2, step: 0.2, def: 0.6, unit: 'mm' }, { key: 'inv', label: 'Hell unten (0/1)', min: 0, max: 1, step: 1, def: 0 }, { key: 'res', label: 'Auflösung', min: 0.2, max: 0.8, step: 0.05, def: 0.35, unit: 'mm' }],
+    note: (p) => ({ level: 'ok', text: 'Farbwechsel: ' + Array.from({ length: p.levels - 1 }, (_, k) => `Farbe ${k + 2} ab ${(p.base + k * p.step).toFixed(2).replace('.', ',')} mm`).join(' · ') }),
+    build: (w, p, _t, img) => {
+      if (!img) throw new Error('Bitte zuerst ein Foto wählen.');
+      const { gw, gh, pitch } = grid(img.bitmap, p.w, p.res);
+      const br = brightness(img.bitmap, gw, gh), h = new Float32Array(gw * gh);
+      for (let k = 0; k < h.length; k++) { const v = p.inv ? 1 - br[k] : br[k]; const lv = Math.min(p.levels - 1, Math.floor(v * p.levels)); h[k] = p.base + lv * p.step; }
       return heightfield(w, h, gw, gh, pitch, { mirror: false, upright: false, curveDeg: 0 });
     } },
   { id: 'box', name: 'Box mit Deckel', icon: '📦', desc: 'Aufbewahrungsbox mit Stülpdeckel, Ecken gerundet.', tip: 'PLA oder PETG, 3 Wände, 15 % Infill. Deckel liegt mit dem Rand nach oben.',

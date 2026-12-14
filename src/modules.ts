@@ -12,5 +12,6 @@ export const MODULES: AppModule[] = [
   { id: 'generator', title: 'Generatoren', icon: '✨', ready: true, desc: 'Eigene Teile erzeugen: Boxen, Halter, Zahnräder, Schilder, Kalibrierteile.', plan: ['Parametrische Generatoren (JSCAD/Manifold)', 'Später optional KI Text/Bild zu 3D'] },
   { id: 'builder', title: 'Drucker-Baukasten', icon: '🛠️', ready: true, desc: 'Eigenen Drucker zusammenstellen: Bauform, Vorgaben, Komponenten mit Preisen, Teileliste, Klipper.', plan: ['Bauform → Vorgaben → Komponente für Komponente (max. 10 Optionen)', 'Grafische Darstellung und Teileliste mit Bezugsquellen', 'Druckbare Teile und fertige printer.cfg'] },
   { id: 'klipper', title: 'Drucker & Klipper optimieren', icon: '⚙️', ready: true, desc: 'Vorhandenen Drucker wählen, Umbauten planen, Klipper-Config erzeugen.', plan: ['printer.cfg-Generator je Board', 'Input Shaper, Pressure Advance, Bed Mesh, Makros', 'Umbau-Vorschläge (Board, Verstärkungen)'] },
+  { id: 'ai3d', title: 'KI: Bild & Text zu 3D', icon: '🤖', ready: true, desc: 'Kostenlose KI-Generatoren zum Testen (Hugging Face) mit Anleitung, dazu Bezahl-Dienste im Überblick.', plan: [] },
   { id: 'tools', title: 'Werkzeuge zum Download', icon: '🧰', ready: true, desc: 'Kostenlose Programme für Slicen, Reparieren, Scans und CAD.', plan: [] },
 ];

@@ -1,5 +1,6 @@
 import { unzipSync, strFromU8 } from 'fflate';
 import type { IndexedMesh } from '../mesh/types';
+import { parseGLB } from './glb';
 
 export interface LoadedObject { name: string; mesh: IndexedMesh }
 
@@ -8,7 +9,8 @@ export function parseFile(name: string, data: ArrayBuffer): LoadedObject[] {
   if (ext === 'stl') return [{ name, mesh: parseSTL(data) }];
   if (ext === 'obj') return [{ name, mesh: parseOBJ(new TextDecoder().decode(data)) }];
   if (ext === '3mf') return parse3MF(new Uint8Array(data));
-  throw new Error(`Dateiformat .${ext} wird nicht unterstützt (STL, OBJ, 3MF).`);
+  if (ext === 'glb') return parseGLB(data, name);
+  throw new Error(`Dateiformat .${ext} wird nicht unterstützt (STL, OBJ, 3MF, GLB).`);
 }
 
 // ---------- STL ----------

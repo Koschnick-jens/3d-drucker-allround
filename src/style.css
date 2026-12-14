@@ -106,3 +106,4 @@ input.txt.lsearch { width:260px; } .btn.sm { padding:3px 8px; font-size:12px; } 
 .tools { display:grid; grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); gap:10px; } .tool p { margin:6px 0; } .tool .btn { display:inline-block; text-decoration:none; margin-top:4px; }
 .tgroup { margin:20px 0 8px; color:var(--muted); text-transform:uppercase; font-size:12px; letter-spacing:.04em; }
 textarea.txt { width:100%; background:#262c34; color:var(--text); border:1px solid #343c46; border-radius:6px; padding:6px 8px; font:inherit; box-sizing:border-box; }
+.steps-list { padding-left:20px; } .steps-list li { margin:8px 0; line-height:1.45; }

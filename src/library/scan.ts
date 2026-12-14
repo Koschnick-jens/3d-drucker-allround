@@ -99,7 +99,7 @@ async function analyze(folderId: string, e: Entry, old: LibFile | undefined, now
     const bytes = new Uint8Array(buf);
     if (ext === '3mf') { const x = read3mf(bytes); rec.meta = x.meta; rec.thumb = x.thumb; }
     else if (kind === 'gcode' && ext !== 'bgcode') { const x = readGcode(bytes); rec.meta = x.meta; rec.thumb = x.thumb; }
-    if (['stl', 'obj', '3mf'].includes(ext) && e.size <= MAX_GEO) {
+    if (['stl', 'obj', '3mf', 'glb'].includes(ext) && e.size <= MAX_GEO) {
       try {
         const objs = parseFile(name, buf);
         const meshes = objs.map((o) => o.mesh);

@@ -15,6 +15,7 @@ import { mountSlice } from './slice/page';
 import { mountConnect } from './connect/page';
 import { mountLibrary } from './library/page';
 import { mountTools } from './tools/page';
+import { mountAi3d } from './ai3d/page';
 import { wallThickness, type Thickness } from './mesh/thickness';
 const escH = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -39,6 +40,7 @@ const slice = mountSlice($('page-slice'));
 const connect = mountConnect($('page-connect'));
 const library = mountLibrary($('page-library'), (f) => { location.hash = '#repair'; loadFile(f); });
 mountTools($('page-tools'));
+mountAi3d($('page-ai3d'));
 mountBuilder($('page-builder'), (c) => { klipper.apply(c); if (location.hash === '#klipper') klipper.refresh(); else location.hash = '#klipper'; });
 let currentPage = '';
 function route() {
@@ -46,7 +48,7 @@ function route() {
   const mod = MODULES.find((m) => m.id === id) ?? MODULES[0];
   currentPage = mod.id;
   menu.querySelectorAll('a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === '#' + mod.id));
-  const pages = ['repair', 'purpose', 'filament', 'support', 'infill', 'klipper', 'builder', 'generator', 'slice', 'connect', 'library', 'tools'];
+  const pages = ['repair', 'purpose', 'filament', 'support', 'infill', 'klipper', 'builder', 'generator', 'slice', 'connect', 'library', 'ai3d', 'tools'];
   for (const p of pages) $('page-' + p).hidden = mod.id !== p;
   const soon = $('page-soon');
   soon.hidden = pages.includes(mod.id);
