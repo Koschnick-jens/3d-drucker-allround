@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 import Module from 'manifold-3d';
 import wasmUrl from 'manifold-3d/manifold.wasm?url';
-import { parseFile } from './io/parse';
+import { parseFile, mergeMeshes, type LoadedPart } from './io/parse';
 import { weld } from './mesh/weld';
 import { analyze } from './mesh/analyze';
 import { repair } from './mesh/repair';
@@ -11,7 +11,28 @@ import type { IndexedMesh } from './mesh/types';
 let wasmP: ReturnType<typeof Module> | null = null;
 const getWasm = () => (wasmP ??= Module({ locateFile: () => wasmUrl }).then((w) => { w.setup(); return w; }));
 
-const originals: { name: string; mesh: IndexedMesh }[] = [];
+const originals: { name: string; mesh: IndexedMesh; parts?: LoadedPart[]; on?: boolean[] }[] = [];
+/** Teile-Info für die Oberfläche: gedruckte Teile ohne Netz (groß), Negativ-/Modifier-Teile mit Netz für die Vorschau. */
+const partInfo = (o: (typeof originals)[number]) => o.parts?.map((p, i) => ({ name: p.name, type: p.type, tris: p.mesh.indices.length / 3, on: o.on![i], mesh: p.type === 'normal_part' ? null : copy(p.mesh) }));
+function compose(o: (typeof originals)[number]) {
+  const normal = o.parts!.filter((p, i) => p.type === 'normal_part' && o.on![i]);
+  if (!normal.length) throw new Error('Mindestens ein gedrucktes Teil muss aktiv bleiben.');
+  return weld(mergeMeshes(normal.map((p) => p.mesh)));
+}
+/** Zieht aktive Negativteile ab (wie Bambu Studio beim Slicen). Braucht ein geschlossenes Netz. */
+function subtractNegatives(o: (typeof originals)[number], mesh: IndexedMesh, wasm: Awaited<ReturnType<typeof getWasm>>, log: { steps: string[] }): IndexedMesh {
+  const negs = (o.parts ?? []).filter((p, i) => p.type === 'negative_part' && o.on![i]);
+  if (!negs.length) return mesh;
+  const toM = (m: IndexedMesh) => { const x = new wasm.Mesh({ numProp: 3, vertProperties: m.positions, triVerts: m.indices }); x.merge(); return new wasm.Manifold(x); };
+  const base = toM(mesh);
+  if (base.status() !== 'NoError') { log.steps.push('Negativteile nicht abgezogen: Modell ist nach der Reparatur noch nicht geschlossen.'); return mesh; }
+  const r = base.subtract(wasm.Manifold.union(negs.map((n) => toM(n.mesh))));
+  const out = r.getMesh();
+  const pos = new Float32Array(out.numVert * 3);
+  for (let i = 0; i < out.numVert; i++) for (let k = 0; k < 3; k++) pos[i * 3 + k] = out.vertProperties[i * out.numProp + k];
+  log.steps.push(`${negs.length} Negativteil${negs.length > 1 ? 'e' : ''} abgezogen (${negs.map((n) => n.name).join(', ')})`);
+  return { positions: pos, indices: new Uint32Array(out.triVerts) };
+}
 const repaired = new Map<number, IndexedMesh>();
 
 const progress = (msg: string) => postMessage({ type: 'progress', msg });
@@ -28,21 +49,34 @@ onmessage = async (ev: MessageEvent) => {
       for (const o of objs) {
         progress(`Prüfe „${o.name}“ …`);
         const welded = weld(o.mesh);
-        originals.push({ name: o.name, mesh: welded });
+        const rec = { name: o.name, mesh: welded, parts: o.parts, on: o.parts?.map(() => true) };
+        originals.push(rec);
         const report = analyze(welded);
         const view = copy(welded);
-        out.push({ name: o.name, mesh: view, report });
+        out.push({ name: o.name, mesh: view, report, parts: partInfo(rec) });
       }
       postMessage({ type: 'loaded', objects: out });
       getWasm(); // schon mal vorladen
     } else if (d.type === 'repair') {
       const wasm = await getWasm();
       const o = originals[d.index];
-      const { mesh, log } = repair(o.mesh, wasm, progress);
+      const r = repair(o.mesh, wasm, progress);
+      const log = r.log;
+      if (o.parts?.some((p, i) => p.type === 'negative_part' && o.on![i])) progress('Negativteile abziehen …');
+      const mesh = subtractNegatives(o, r.mesh, wasm, log);
       repaired.set(d.index, mesh);
       progress('Ergebnis prüfen …');
       const report = analyze(mesh);
       postMessage({ type: 'repaired', index: d.index, mesh: copy(mesh), report, log });
+    } else if (d.type === 'parts') {
+      const o = originals[d.index];
+      if (!o.parts) return;
+      o.on = d.on;
+      progress('Teile neu zusammenstellen …');
+      o.mesh = compose(o);
+      repaired.delete(d.index);
+      const report = analyze(o.mesh);
+      postMessage({ type: 'reloaded', index: d.index, mesh: copy(o.mesh), report, parts: partInfo(o) });
     } else if (d.type === 'export') {
       const m = repaired.get(d.index) ?? originals[d.index].mesh;
       progress('Datei erzeugen …');

@@ -8,7 +8,7 @@ import type { ManifoldToplevel, Manifold, Mat4 } from 'manifold-3d';
  */
 export interface CParam { key: string; label: string; min: number; max: number; step: number; def: number; unit?: string; options?: string[] }
 export interface ConnDef {
-  id: string; name: string; icon: string; op: 'cut' | 'add'; group: 'Taschen & Löcher' | 'Steckverbinder' | 'Klick & Bajonett';
+  id: string; name: string; icon: string; op: 'cut' | 'add'; group: 'Taschen & Löcher' | 'Steckverbinder' | 'Klick & Bajonett' | 'Lampe';
   desc: string; tip: string; params: CParam[];
   /** Gegenstück, das im anderen Teil eingesetzt werden muss (id). */
   mate?: string;
@@ -54,6 +54,28 @@ function hookProfile(w: ManifoldToplevel, L: number, t: number, y: number, beta:
 }
 
 export const CONNS: ConnDef[] = [
+  { id: 'gu10', name: 'GU10-Fassung', icon: '💡', op: 'cut', group: 'Lampe',
+    desc: 'Platz für GU10-Keramikfassung und Leuchtmittel mit Kabelkanal. Alles, was über der Fassung im Weg ist (z. B. eine gedruckte Kugel oder Finger), wird für das Leuchtmittel freigeschnitten. Drei Klemmrippen halten die Fassung stramm.',
+    tip: 'Auf die Fläche klicken, auf der die Fassung sitzen soll – das Licht zeigt von der Fläche weg. „Fassung versenkt“ = wie tief sie in die Fläche eintaucht (0 = steht obendrauf). Fassung vorher nachmessen: runde Keramikfassungen gibt es mit ca. 25–35 mm Ø. Nur LED-GU10 verwenden (wenig Wärme); Halogen wird für PLA zu heiß. 230 V: Fassung mit Zugentlastung, Anschluss nur durch eine Elektrofachkraft.',
+    params: [{ key: 'sockD', label: 'Fassung-Ø', min: 15, max: 45, step: 0.5, def: 30, unit: 'mm' }, { key: 'sockH', label: 'Fassung-Höhe', min: 8, max: 40, step: 0.5, def: 22, unit: 'mm' }, { key: 'sockIn', label: 'Fassung versenkt', min: 0, max: 40, step: 1, def: 22, unit: 'mm' },
+      { key: 'bulbD', label: 'Leuchtmittel-Ø', min: 30, max: 60, step: 0.5, def: 50, unit: 'mm' }, { key: 'bulbL', label: 'Leuchtmittel-Länge über Fassung', min: 0, max: 80, step: 1, def: 48, unit: 'mm' },
+      { key: 'cableD', label: 'Kabelkanal-Ø', min: 4, max: 14, step: 0.5, def: 8, unit: 'mm' }, { key: 'cable', label: 'Kabelkanal-Länge', min: 0, max: 200, step: 1, def: 40, unit: 'mm' },
+      { key: 'ribs', label: 'Klemmrippen', min: 0, max: 1, step: 1, def: 1, options: ['ohne', 'mit'] }, { key: 'c', label: 'Spiel je Seite', min: 0, max: 1, step: 0.1, def: 0.4, unit: 'mm' }],
+    local: (w, p) => {
+      const parts: Manifold[] = [];
+      const z0 = -p.sockIn, top = z0 + p.sockH;
+      let sock = cyl(w, p.sockH + 0.6, p.sockD / 2 + p.c, p.sockD / 2 + p.c, 72).translate([0, 0, z0]);
+      if (p.ribs && p.sockIn > 2) {
+        // Rippen stehen 0,2 mm in die Fassung hinein → Presssitz (nur im versenkten Bereich)
+        const rr = 1.2, at = p.sockD / 2 + p.c + rr - (p.c + 0.2);
+        const rib = cyl(w, Math.min(p.sockIn, p.sockH) - 1, rr, rr, 16).translate([at, 0, z0]);
+        sock = sock.subtract(w.Manifold.union([0, 120, 240].map((a) => rib.rotate([0, 0, a]))));
+      }
+      parts.push(sock);
+      if (p.bulbL > 0) parts.push(cyl(w, p.bulbL + 0.5, p.bulbD / 2 + p.c, p.bulbD / 2 + p.c, 96).translate([0, 0, top - 0.1]));
+      if (p.cable > 0) parts.push(cyl(w, p.cable + 0.6, p.cableD / 2, p.cableD / 2, 32).translate([0, 0, z0 - p.cable]));
+      return w.Manifold.union(parts);
+    } },
   { id: 'magnet', name: 'Magnet-Tasche', icon: '🧲', op: 'cut', group: 'Taschen & Löcher',
     desc: 'Runde Tasche für Scheibenmagnete (z. B. 6×2, 8×3, 10×3 mm) – zum Einkleben oder Einpressen.',
     tip: 'Spiel 0,1–0,15 mm = Presssitz, 0,2–0,3 mm = Einkleben. Gegenstück: gleiche Tasche im anderen Teil, Polung vor dem Kleben prüfen! Für eingeschlossene Magnete die Tasche 0,4 mm tiefer setzen und im Slicer bei der passenden Schicht pausieren.',
@@ -247,4 +269,81 @@ export function splitWithPins(w: ManifoldToplevel, model: Manifold, o: SplitOpts
   const cb = combined.boundingBox();
   const shift: [number, number, number] = [-(cb.min[0] + cb.max[0]) / 2, 0, 0];
   return { parts: placed.slice(0, parts.length).map((p) => p.translate(shift)), pins: pins ? placed[parts.length].translate(shift) : null, pinCount: spots.length, warn, combined: combined.translate(shift) };
+}
+
+// ---------- Bodenplatte mit Schnapphaken und Kabelkanal ----------
+export interface PlateOpts { t: number; cavity: number; wall: number; hooks: number; L: number; y: number; beta: number; cableD: number; exit: number; c: number }
+export interface PlateResult { model: Manifold; plate: Manifold; hooks: number; warn: string | null }
+export const PLATE_DEFAULT: PlateOpts = { t: 3, cavity: 25, wall: 4, hooks: 4, L: 12, y: 0.7, beta: 70, cableD: 7, exit: 1, c: 0.3 };
+
+function largestPoly(polys: [number, number][][]) {
+  const area = (p: [number, number][]) => p.reduce((s, a, i) => { const b = p[(i + 1) % p.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0) / 2;
+  let best = polys[0], ba = 0;
+  for (const p of polys) { const a = area(p); if (Math.abs(a) > Math.abs(ba)) { ba = a; best = p; } }
+  return ba < 0 ? [...best].reverse() : best;
+}
+
+/** Höhlt den Fuß des Modells aus (Platz für Kabel), setzt eine bündige Bodenplatte mit Schnapphaken ein und schneidet Rastnuten und einen Kabelausgang. */
+export function basePlate(w: ManifoldToplevel, M: Manifold, o: PlateOpts): PlateResult {
+  const bb = M.boundingBox(), z0 = bb.min[2];
+  let warn: string | null = null;
+  const inter = (hs: number[], off: number) => {
+    let s = M.slice(z0 + hs[0]);
+    for (const h of hs.slice(1)) s = s.intersect(M.slice(z0 + h));
+    return s.offset(-off, 'Round');
+  };
+  const hsPlate = [0.3, o.t / 2, o.t];
+  let P = inter(hsPlate, 1.6);
+  const hsCav: number[] = [];
+  for (let h = 0.3; h <= o.t + o.cavity; h += 2) hsCav.push(h);
+  hsCav.push(o.t + o.cavity);
+  const C = inter(hsCav, o.wall);
+  if (P.isEmpty() || C.isEmpty() || C.area() < 50) throw new Error('Der Fuß ist zu schmal oder zu niedrig für einen Hohlraum – Wandstärke oder Hohlraumhöhe verringern.');
+  // nur Plattenflächen behalten, die den Hohlraum abdecken (lose Inseln wie Gewandsäume am Boden fallen weg)
+  const islands = P.decompose().filter((x) => x.intersect(C).area() > 1);
+  if (islands.length) P = w.CrossSection.union(islands);
+  const L = Math.min(o.L, o.cavity - 2);
+  if (L < o.L) warn = `Hakenlänge auf ${L.toFixed(0)} mm gekürzt, damit sie in den Hohlraum passt.`;
+  // alle Schnitte sammeln und in EINER Operation abziehen (spart bei großen Modellen viel Speicher)
+  const cuts: Manifold[] = [P.extrude(o.t + 0.5).translate([0, 0, z0 - 0.5]), C.extrude(o.t + o.cavity + 0.5).translate([0, 0, z0 - 0.5])];
+  let plate = P.offset(-o.c, 'Round').extrude(o.t).translate([0, 0, z0]);
+  // Haken entlang des Hohlraum-Rands verteilen
+  const poly = largestPoly(C.toPolygons() as unknown as [number, number][][]);
+  const seg: { a: [number, number]; d: [number, number]; len: number; s0: number }[] = [];
+  let per = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len < 1e-6) continue;
+    seg.push({ a, d: [(b[0] - a[0]) / len, (b[1] - a[1]) / len], len, s0: per });
+    per += len;
+  }
+  const tb = 2, b = 8;
+  const ramp = o.y / Math.tan(rad(30)), back = o.beta >= 89.9 ? 0 : o.y / Math.tan(rad(o.beta));
+  const hs = L - ramp - 0.6 - back;
+  const hook = hookProfile(w, L, tb, o.y, o.beta, b);
+  const groove = w.Manifold.cube([o.y + o.c + 0.8, b + 2 * o.c + 1, L - hs + o.c + 1]).translate([tb / 2 - 0.5, -(b + 2 * o.c + 1) / 2, hs - o.c - 0.3]);
+  const hooks: Manifold[] = [], grooves: Manifold[] = [];
+  const n = Math.max(0, Math.round(o.hooks));
+  for (let k = 0; k < n; k++) {
+    const s = (per * (k + 0.5)) / n;
+    const g = seg.find((x) => s >= x.s0 && s < x.s0 + x.len) ?? seg[seg.length - 1];
+    const q = [g.a[0] + g.d[0] * (s - g.s0), g.a[1] + g.d[1] * (s - g.s0)];
+    const nx = g.d[1], ny = -g.d[0]; // außen bei Umlauf gegen den Uhrzeigersinn
+    const cx = q[0] - nx * (tb / 2 + o.c), cy = q[1] - ny * (tb / 2 + o.c);
+    const mk = (zb: number): Mat4 => [nx, ny, 0, 0, -ny, nx, 0, 0, 0, 0, 1, 0, cx, cy, zb, 1];
+    hooks.push(hook.transform(mk(z0 + o.t)));
+    grooves.push(groove.transform(mk(z0 + o.t)));
+  }
+  if (hooks.length) { plate = w.Manifold.union([plate, ...hooks]); cuts.push(...grooves); }
+  // Kabelausgang: Schlitz vom Hohlraum nach außen (0 = rechts, 1 = hinten, 2 = links, 3 = vorne)
+  const cb = C.bounds(), mx = (cb.min[0] + cb.max[0]) / 2, my = (cb.min[1] + cb.max[1]) / 2;
+  const far = Math.max(bb.max[0] - bb.min[0], bb.max[1] - bb.min[1]) * 2;
+  const ang = [0, 90, 180, 270][o.exit] ?? 90;
+  const slot = w.Manifold.cube([far, o.cableD + 1, o.t + o.cableD + 2]).translate([0, -(o.cableD + 1) / 2, -1]).rotate([0, 0, ang]).translate([mx, my, z0]);
+  cuts.push(slot);
+  const model = M.subtract(w.Manifold.union(cuts));
+  // Platte daneben legen
+  const pb = plate.boundingBox();
+  const placedPlate = plate.translate([bb.max[0] + 10 - pb.min[0], 0, 0]);
+  return { model, plate: placedPlate, hooks: hooks.length, warn };
 }

@@ -1,7 +1,7 @@
 // Prüft alle Verbinder auf einem Testquader (oben und seitlich) und das Teilen mit Passstiften.
 import Module from 'manifold-3d';
 const w = await Module(); w.setup();
-const { CONNS, applyAll, splitWithPins } = await import('../src/connect/connectors');
+const { CONNS, applyAll, splitWithPins, basePlate, PLATE_DEFAULT } = await import('../src/connect/connectors');
 const box = w.Manifold.cube([80, 60, 40]);
 let fail = 0;
 for (const c of CONNS) {
@@ -21,5 +21,12 @@ for (const axis of [0, 1, 2] as const) {
   const ok = r.combined.status() === 'NoError' && r.parts.length === 2 && r.pinCount > 0;
   if (!ok) fail++;
   console.log(ok ? 'ok  ' : 'FEHL', 'split achse', axis, 'teile', r.parts.length, 'stifte', r.pinCount, r.warn ?? '', 'minZ', r.parts.map((p) => p.boundingBox().min[2].toFixed(2)).join('/'), 'vol', r.parts.map((p) => (p.volume() / 1000).toFixed(1)).join('/'));
+}
+{
+  const foot = w.Manifold.cylinder(60, 40, 30, 96).add(w.Manifold.sphere(25, 64).translate([0, 0, 80]));
+  const r = basePlate(w, foot, PLATE_DEFAULT);
+  const ok = r.model.status() === 'NoError' && r.plate.status() === 'NoError' && r.hooks === 4 && r.model.volume() < foot.volume();
+  if (!ok) fail++;
+  console.log(ok ? 'ok  ' : 'FEHL', 'bodenplatte haken', r.hooks, 'platte', (r.plate.volume() / 1000).toFixed(1), 'cm³', r.warn ?? '');
 }
 if (fail) { console.error(fail, 'Fehler'); process.exit(1); }

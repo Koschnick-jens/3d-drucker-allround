@@ -24,22 +24,31 @@ export function toBinarySTL(m: IndexedMesh): Uint8Array {
 
 /** Schlanke 3MF – öffnet sich in Bambu Studio und OrcaSlicer. 3MF erhält die Topologie, STL nicht. */
 export function to3MF(m: IndexedMesh, name = 'KoschiPrint'): Uint8Array {
-  const p = m.positions;
+  return to3MFMulti([{ mesh: m, name }]);
+}
+
+/** Mehrere getrennte Objekte in einer 3MF (z. B. Modell + Bodenplatte + Stifte). */
+export function to3MFMulti(objs: { mesh: IndexedMesh; name: string }[]): Uint8Array {
   const parts: string[] = [];
-  parts.push(`<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="de-DE" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n<metadata name="Application">KoschiPrint</metadata>\n<resources>\n<object id="1" name="${name.replace(/[<&"]/g, '')}" type="model"><mesh><vertices>\n`);
-  let chunk = '';
-  for (let i = 0; i < p.length; i += 3) {
-    chunk += `<vertex x="${+p[i].toFixed(5)}" y="${+p[i + 1].toFixed(5)}" z="${+p[i + 2].toFixed(5)}"/>\n`;
-    if (chunk.length > 1 << 20) { parts.push(chunk); chunk = ''; }
-  }
-  parts.push(chunk, '</vertices><triangles>\n');
-  chunk = '';
-  const ix = m.indices;
-  for (let i = 0; i < ix.length; i += 3) {
-    chunk += `<triangle v1="${ix[i]}" v2="${ix[i + 1]}" v3="${ix[i + 2]}"/>\n`;
-    if (chunk.length > 1 << 20) { parts.push(chunk); chunk = ''; }
-  }
-  parts.push(chunk, '</triangles></mesh></object>\n</resources>\n<build><item objectid="1"/></build>\n</model>\n');
+  parts.push(`<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="de-DE" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n<metadata name="Application">KoschiPrint</metadata>\n<resources>\n`);
+  objs.forEach(({ mesh: m, name }, oi) => {
+    const p = m.positions;
+    parts.push(`<object id="${oi + 1}" name="${name.replace(/[<&"]/g, '')}" type="model"><mesh><vertices>\n`);
+    let chunk = '';
+    for (let i = 0; i < p.length; i += 3) {
+      chunk += `<vertex x="${+p[i].toFixed(5)}" y="${+p[i + 1].toFixed(5)}" z="${+p[i + 2].toFixed(5)}"/>\n`;
+      if (chunk.length > 1 << 20) { parts.push(chunk); chunk = ''; }
+    }
+    parts.push(chunk, '</vertices><triangles>\n');
+    chunk = '';
+    const ix = m.indices;
+    for (let i = 0; i < ix.length; i += 3) {
+      chunk += `<triangle v1="${ix[i]}" v2="${ix[i + 1]}" v3="${ix[i + 2]}"/>\n`;
+      if (chunk.length > 1 << 20) { parts.push(chunk); chunk = ''; }
+    }
+    parts.push(chunk, '</triangles></mesh></object>\n');
+  });
+  parts.push(`</resources>\n<build>${objs.map((_, i) => `<item objectid="${i + 1}"/>`).join('')}</build>\n</model>\n`);
   return zipSync({
     '[Content_Types].xml': strToU8('<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>'),
     '_rels/.rels': strToU8('<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'),

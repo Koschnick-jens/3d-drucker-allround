@@ -1,9 +1,10 @@
 import type { Manifold, ManifoldToplevel } from 'manifold-3d';
-import { CONNS, applyAll, placedBody, splitWithPins, type ConnDef, type Placed, type SplitOpts } from './connectors';
-import { manifold, toIndexed } from '../wasm';
+import { CONNS, applyAll, placedBody, splitWithPins, basePlate, PLATE_DEFAULT, type ConnDef, type Placed, type SplitOpts, type PlateOpts } from './connectors';
+import { manifold, toIndexed, gcScope } from '../wasm';
+import { mergeMeshes } from '../io/parse';
 import { Viewer } from '../viewer';
 import { store } from '../state';
-import { toBinarySTL, to3MF } from '../io/export';
+import { toBinarySTL, to3MF, to3MFMulti } from '../io/export';
 import { download } from '../io/project3mf';
 import type { IndexedMesh } from '../mesh/types';
 
@@ -12,8 +13,14 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 
 /** Modul „Verbindungen einsetzen“: Taschen, Steck- und Klickverbinder ins eigene Modell setzen oder Modell mit Passstiften teilen. */
 export function mountConnect(root: HTMLElement) {
-  let tab: 'place' | 'split' = 'place';
-  let kind: ConnDef = CONNS[0];
+  let tab: 'place' | 'split' | 'plate' = 'place';
+  let kind: ConnDef = CONNS.find((c) => c.id === 'magnet') ?? CONNS[0];
+  const plateO: PlateOpts = { ...PLATE_DEFAULT };
+  const DIRS: [string, [number, number, number]][] = [['nach oben (+Z)', [0, 0, 1]], ['nach unten (−Z)', [0, 0, -1]], ['nach rechts (+X)', [1, 0, 0]], ['nach links (−X)', [-1, 0, 0]], ['nach hinten (+Y)', [0, 1, 0]], ['nach vorne (−Y)', [0, -1, 0]]];
+  const manual = { pos: [0, 0, 0] as [number, number, number], dir: 0 };
+  let manualOpen = false;
+  /** Ergebnis aus „Elemente einsetzen“ – Bodenplatte und Teilen bauen darauf auf. */
+  let placedOut: Manifold | null = null;
   const vals: Record<string, Record<string, number>> = {};
   let placed: Placed[] = [];
   let nextId = 1;
@@ -29,7 +36,7 @@ export function mountConnect(root: HTMLElement) {
 
   root.innerHTML = `
     <div class="toolbar">
-      <div class="seg tabs" style="margin-top:0"><button data-tab="place">Elemente einsetzen</button><button data-tab="split">Teilen mit Passstiften</button></div>
+      <div class="seg tabs" style="margin-top:0"><button data-tab="place">Elemente einsetzen</button><button data-tab="split">Teilen mit Passstiften</button><button data-tab="plate">Bodenplatte</button></div>
       <span class="spacer"></span>
       <button id="c-stl" class="btn" disabled>STL</button><button id="c-3mf" class="btn primary" disabled>3MF herunterladen</button>
     </div>
@@ -47,9 +54,11 @@ export function mountConnect(root: HTMLElement) {
     const mesh = new w.Mesh({ numProp: 3, vertProperties: m.mesh.positions, triVerts: m.mesh.indices });
     mesh.merge();
     const b = new w.Manifold(mesh);
+    if (base) { try { base.delete(); } catch { /* frei */ } }
+    if (placedOut) { try { placedOut.delete(); } catch { /* frei */ } placedOut = null; }
     if (b.status() !== 'NoError') throw new Error('Das Modell ist nicht geschlossen. Bitte zuerst unter „Prüfen & Reparieren“ reparieren.');
     base = b; baseFor = m.mesh; resultName = m.name.replace(/\.[^.]+$/, '');
-    placed = []; splitParts = [];
+    placed = []; splitParts = []; placedOut = null;
     return b;
   }
 
@@ -57,10 +66,12 @@ export function mountConnect(root: HTMLElement) {
     const my = ++seq;
     if (!store.model) { panel(); return; }
     q('#c-busy').hidden = false; err = '';
+    const w0 = await manifold();
+    const gc = gcScope(w0);
     try {
-      const w = await manifold();
+      const w = w0;
       const b = await getBase(w);
-      if (my !== seq) return;
+      if (my !== seq) throw new Error('__abgelöst__');
       if (tab === 'place') {
         const out = placed.length ? applyAll(w, b, placed) : b;
         if (out.status() !== 'NoError' || out.isEmpty()) throw new Error('Boolesche Operation fehlgeschlagen – Element etwas verschieben.');
@@ -71,19 +82,30 @@ export function mountConnect(root: HTMLElement) {
         const cuts = placed.filter((e) => CONNS.find((c) => c.id === e.kind)?.op === 'cut').map((e) => toIndexed(placedBody(w, e)));
         if (cuts.length) viewer.addOverlay(cuts, 0x3d9bff, 0.35);
         splitParts = [];
+        if (placedOut && placedOut !== out) { try { placedOut.delete(); } catch { /* frei */ } }
+        placedOut = placed.length ? gc.keep(out) : null;
+      } else if (tab === 'plate') {
+        const r = basePlate(w, placedOut ?? b, plateO);
+        splitParts = [toIndexed(r.model), toIndexed(r.plate)];
+        result = mergeMeshes(splitParts);
+        info = `Modell mit Hohlraum ${fmt(plateO.cavity, 0)} mm + Bodenplatte ${fmt(plateO.t, 1)} mm mit ${r.hooks} Schnapphaken${placedOut ? ' · inkl. eingesetzter Elemente' : ''}`;
+        err = r.warn ?? '';
+        viewer.show(result, undefined, undefined, true);
       } else {
-        const r = splitWithPins(w, b, split);
-        result = toIndexed(r.combined);
+        const r = splitWithPins(w, placedOut ?? b, split);
         splitParts = [...r.parts, ...(r.pins ? [r.pins] : [])].map((m) => toIndexed(m));
+        result = mergeMeshes(splitParts);
         info = `${r.parts.length} Teile${r.pinCount ? ` + ${r.pinCount} Passstift${r.pinCount > 1 ? 'e' : ''} (Ø ${fmt(split.d)} × ${fmt(2 * split.depth - 0.6)} mm)` : ''}`;
         err = r.warn ?? '';
         viewer.show(result, undefined, undefined, true);
       }
       q<HTMLButtonElement>('#c-stl').disabled = q<HTMLButtonElement>('#c-3mf').disabled = false;
     } catch (e) {
+      if ((e as Error).message === '__abgelöst__') { gc.end(); return; }
       result = null; err = (e as Error).message ?? String(e);
       q<HTMLButtonElement>('#c-stl').disabled = q<HTMLButtonElement>('#c-3mf').disabled = true;
     }
+    gc.end();
     if (my === seq) { q('#c-busy').hidden = true; panel(); }
   }
 
@@ -110,6 +132,17 @@ export function mountConnect(root: HTMLElement) {
       P.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-s]').forEach((el) => (el.onchange = () => { (split as unknown as Record<string, number>)[el.dataset.s!] = +el.value; compute(); }));
       return;
     }
+    if (tab === 'plate') {
+      P.innerHTML = `<h3>🧱 Bodenplatte mit Schnapphaken</h3><p class="muted">Höhlt den Fuß von unten aus (Platz für Kabel, Fassung, Schalter), setzt eine bündige Bodenplatte mit Schnapphaken ein, schneidet die Rastnuten in die Wand und einen Kabelausgang. Bereits eingesetzte Elemente (z. B. GU10-Fassung) werden übernommen.</p>
+        ${paramHtml([{ key: 't', label: 'Plattendicke', min: 2, max: 6, step: 0.5, unit: 'mm' }, { key: 'cavity', label: 'Hohlraum-Höhe', min: 8, max: 80, step: 1, unit: 'mm' }, { key: 'wall', label: 'Wandstärke am Fuß', min: 2.5, max: 10, step: 0.5, unit: 'mm' },
+          { key: 'hooks', label: 'Anzahl Schnapphaken', min: 0, max: 8, step: 1 }, { key: 'L', label: 'Hakenlänge', min: 6, max: 25, step: 1, unit: 'mm' }, { key: 'y', label: 'Hakentiefe', min: 0.4, max: 1.5, step: 0.1, unit: 'mm' }, { key: 'beta', label: 'Haltewinkel (90 = fest)', min: 35, max: 90, step: 5, unit: '°' },
+          { key: 'cableD', label: 'Kabel-Ø', min: 3, max: 14, step: 0.5, unit: 'mm' }, { key: 'exit', label: 'Kabelausgang', min: 0, max: 3, step: 1, options: ['rechts', 'hinten', 'links', 'vorne'] }, { key: 'c', label: 'Spiel', min: 0.1, max: 0.6, step: 0.05, unit: 'mm' }], plateO as unknown as Record<string, number>, 's')}
+        <h4>Ergebnis</h4>${msg}
+        ${(() => { const eps = (1.5 * 2 * plateO.y) / (plateO.L * plateO.L) * 100; return `<div class="issue ${eps > 2.5 ? 'error' : eps > 1.5 ? 'warn' : 'ok'}">Dehnung der Haken ca. ${fmt(eps, 1)} % – PLA verträgt etwa 1,5 %, PETG 2,5 %.</div>`; })()}
+        <h4>Drucktipp</h4><p class="muted">Platte flach mit den Haken nach oben drucken, PETG ist für die Haken besser als PLA. Haltewinkel 60–70° = lässt sich mit etwas Kraft wieder abziehen, 90° = bleibt fest. Den Fuß ohne Stützen im Hohlraum drucken (Brücke über den Hohlraum) oder im Slicer nur „Stützen auf der Druckplatte“ zulassen.</p>`;
+      P.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-s]').forEach((el) => (el.onchange = () => { (plateO as unknown as Record<string, number>)[el.dataset.s!] = +el.value; compute(); }));
+      return;
+    }
     const groups = [...new Set(CONNS.map((c) => c.group))];
     const mate = kind.mate ? CONNS.find((c) => c.id === kind.mate) : null;
     P.innerHTML = `<h3>🔗 Elemente einsetzen</h3>
@@ -118,6 +151,10 @@ export function mountConnect(root: HTMLElement) {
       <p class="muted">${kind.desc}</p>
       ${paramHtml(kind.params, p(), 'p')}
       <div class="issue ok">👉 Klicke auf die Modelloberfläche, um das Element dort zu setzen. Es steht senkrecht auf der angeklickten Fläche.</div>
+      <details ${manualOpen ? 'open' : ''} id="c-man"><summary>Position genau eingeben</summary>
+        <label class="inline"><b>X / Y / Z</b><input type="number" step="0.1" id="c-x" value="${manual.pos[0].toFixed(1)}" style="width:70px"><input type="number" step="0.1" id="c-y" value="${manual.pos[1].toFixed(1)}" style="width:70px"><input type="number" step="0.1" id="c-z" value="${manual.pos[2].toFixed(1)}" style="width:70px"></label>
+        <label class="inline"><b>Richtung</b><select id="c-dir">${DIRS.map((d, i) => `<option value="${i}" ${i === manual.dir ? 'selected' : ''}>${d[0]}</option>`).join('')}</select><button class="btn" id="c-set">Setzen</button></label>
+        <p class="muted">Ein Klick ins Modell füllt die Felder aus. Koordinaten wie im Slicer, bezogen auf das geladene Modell.</p></details>
       ${mate ? `<p class="muted">Gegenstück für das andere Teil: <a href="#" data-kind="${mate.id}">${mate.icon} ${mate.name}</a></p>` : ''}
       <p class="muted">${kind.tip}</p>
       <h4>Gesetzt (${placed.length})</h4>
@@ -127,20 +164,34 @@ export function mountConnect(root: HTMLElement) {
     P.querySelectorAll<HTMLElement>('[data-kind]').forEach((b) => (b.onclick = (ev) => { ev.preventDefault(); kind = CONNS.find((c) => c.id === b.dataset.kind)!; panel(); }));
     P.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-p]').forEach((el) => (el.onchange = () => { const x = kind.params.find((k) => k.key === el.dataset.p)!; p()[x.key] = Math.min(x.max, Math.max(x.min, +el.value)); }));
     P.querySelectorAll<HTMLButtonElement>('[data-undo]').forEach((b) => (b.onclick = () => { placed = placed.filter((e) => e.id !== +b.dataset.undo!); compute(); }));
+    (P.querySelector('#c-man') as HTMLDetailsElement).ontoggle = (e) => (manualOpen = (e.target as HTMLDetailsElement).open);
+    q('#c-set').onclick = () => {
+      manual.pos = [+q<HTMLInputElement>('#c-x').value, +q<HTMLInputElement>('#c-y').value, +q<HTMLInputElement>('#c-z').value];
+      manual.dir = +q<HTMLSelectElement>('#c-dir').value;
+      placed.push({ id: nextId++, kind: kind.id, p: { ...p() }, pos: [...manual.pos] as [number, number, number], n: [...DIRS[manual.dir][1]] as [number, number, number] });
+      compute();
+    };
     const clr = P.querySelector<HTMLButtonElement>('#c-clear');
-    if (clr) clr.onclick = () => { placed = []; compute(); };
+    if (clr) clr.onclick = () => { placed = []; placedOut = null; compute(); };
   }
 
   viewer.onPick((pos, n) => {
     if (tab !== 'place' || !store.model) return;
+    manual.pos = pos;
+    const best = DIRS.reduce((bi, d, i) => (d[1][0] * n[0] + d[1][1] * n[1] + d[1][2] * n[2] > DIRS[bi][1][0] * n[0] + DIRS[bi][1][1] * n[1] + DIRS[bi][1][2] * n[2] ? i : bi), 0);
+    manual.dir = best;
     placed.push({ id: nextId++, kind: kind.id, p: { ...p() }, pos, n });
     compute();
   });
 
   root.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((b) => (b.onclick = () => { tab = b.dataset.tab as typeof tab; compute(true); }));
-  const fname = (ext: string) => `${resultName}-${tab === 'split' ? 'geteilt' : 'verbinder'}.${ext}`;
+  const fname = (ext: string) => `${resultName}-${tab === 'split' ? 'geteilt' : tab === 'plate' ? 'bodenplatte' : 'verbinder'}.${ext}`;
   q('#c-stl').onclick = () => result && download(toBinarySTL(result), fname('stl'), 'model/stl');
-  q('#c-3mf').onclick = () => result && download(to3MF(result, resultName), fname('3mf'));
+  q('#c-3mf').onclick = () => {
+    if (!result) return;
+    const names = tab === 'plate' ? [resultName, 'Bodenplatte'] : [`${resultName} unten`, `${resultName} oben`, 'Passstifte'];
+    download(splitParts.length > 1 && tab !== 'place' ? to3MFMulti(splitParts.map((mesh, i) => ({ mesh, name: names[i] ?? `Teil ${i + 1}` }))) : to3MF(result, resultName), fname('3mf'));
+  };
 
   let started = false, lastModel: IndexedMesh | null = null;
   return {

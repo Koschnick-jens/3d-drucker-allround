@@ -70,7 +70,8 @@ store.on(() => { if (currentPage === 'purpose') purpose.refresh(); if (currentPa
 
 // ---------- Worker ----------
 const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-interface Obj { name: string; mesh: IndexedMesh; report: MeshReport; thick?: Thickness; fixed?: { mesh: IndexedMesh; report: MeshReport; log: { steps: string[] } } }
+interface PartInfo { name: string; type: string; tris: number; on: boolean; mesh: IndexedMesh | null }
+interface Obj { name: string; mesh: IndexedMesh; report: MeshReport; parts?: PartInfo[]; thick?: Thickness; fixed?: { mesh: IndexedMesh; report: MeshReport; log: { steps: string[] } } }
 let objects: Obj[] = [];
 let current = 0;
 let showFixed = false;
@@ -92,6 +93,12 @@ worker.onmessage = (ev) => {
     sel.innerHTML = objects.map((o, i) => `<option value="${i}">${escH(o.name)}</option>`).join('');
     $('drop').hidden = true;
     update(true);
+  } else if (d.type === 'reloaded') {
+    busy();
+    const o = objects[d.index];
+    o.mesh = d.mesh; o.report = d.report; o.parts = d.parts; o.fixed = undefined; o.thick = undefined;
+    showFixed = false;
+    update(false);
   } else if (d.type === 'repaired') {
     busy();
     objects[d.index].fixed = { mesh: d.mesh, report: d.report, log: d.log };
@@ -137,6 +144,12 @@ function update(recenter: boolean) {
   const best = o.fixed ?? o;
   if (store.model?.mesh !== best.mesh) store.setModel({ index: current, name: o.name, mesh: best.mesh, report: best.report, repaired: !!o.fixed });
   viewer.show(view.mesh, view.report.problemLines, view.report.flippedTris, recenter);
+  if (!(showFixed && o.fixed) && o.parts) {
+    const neg = o.parts.filter((p) => p.on && p.type === 'negative_part' && p.mesh).map((p) => p.mesh!);
+    const mod = o.parts.filter((p) => p.on && p.type !== 'negative_part' && p.type !== 'normal_part' && p.mesh).map((p) => p.mesh!);
+    if (neg.length) viewer.addOverlay(neg, 0xff4d4d, 0.45);
+    if (mod.length) viewer.addOverlay(mod, 0x3d9bff, 0.3);
+  }
   ($('btn-repair') as HTMLButtonElement).disabled = false;
   ($('btn-view') as HTMLButtonElement).disabled = !o.fixed;
   ($('btn-3mf') as HTMLButtonElement).disabled = false;
@@ -170,6 +183,12 @@ function renderPanel() {
   const o = objects[current];
   if (!o) return;
   let html = `<h3>${escH(o.name)}</h3><h4>${showFixed && o.fixed ? 'Nach der Reparatur' : 'Original'}</h4>`;
+  if (o.parts) {
+    const label: Record<string, string> = { normal_part: 'Teil', negative_part: 'Negativteil', modifier_part: 'Modifier', support_enforcer: 'Stützen-Erzwinger', support_blocker: 'Stützen-Blocker' };
+    html += `<h4>Bauteile der 3MF (${o.parts.length})</h4>
+      <table class="stats parts-list">${o.parts.map((p, i) => `<tr><td><label><input type="checkbox" data-part="${i}" ${p.on ? 'checked' : ''}> ${escH(p.name)}</label></td><td class="muted">${label[p.type] ?? escH(p.type)}</td></tr>`).join('')}</table>
+      <p class="muted">Haken entfernen = Teil weglassen. <span style="color:#ff7a7a">Rot</span> = Negativteil: wird wie in Bambu Studio beim „Automatisch reparieren“ abgezogen. Modifier und Stützen-Erzwinger werden nicht gedruckt.</p>`;
+  }
   html += reportBlock(showFixed && o.fixed ? o.fixed.report : o.report);
   if (o.fixed) {
     html += `<h4>Reparatur-Protokoll</h4><ul class="log">${o.fixed.log.steps.map((s) => `<li>${s}</li>`).join('') || '<li>Keine Änderungen nötig</li>'}</ul>`;
@@ -182,6 +201,11 @@ function renderPanel() {
       <table class="stats"><tr><td>Dünnste Stelle</td><td>${fmt(th.min, 2)} mm</td></tr><tr><td>Typische Wand (Median)</td><td>${fmt(th.median, 2)} mm</td></tr></table>
       <p class="muted">Abhilfe: dünne Stellen im CAD verdicken, kleinere Düse nehmen oder in Orca „Dünne Wände erkennen“ aktivieren.</p>` : '<p class="muted">Findet Stellen, die für die gewählte Düse zu dünn sind.</p>'}`;
   $('panel').innerHTML = html;
+  $('panel').querySelectorAll<HTMLInputElement>('[data-part]').forEach((cb) => (cb.onchange = () => {
+    const on = o.parts!.map((p, i) => (i === +cb.dataset.part! ? cb.checked : p.on));
+    busy('Teile neu zusammenstellen …');
+    worker.postMessage({ type: 'parts', index: current, on });
+  }));
   $('th-run').onclick = async () => {
     const view = showFixed && o.fixed ? o.fixed : o;
     busy('Wandstärke prüfen …');

@@ -1,7 +1,10 @@
 import { unzipSync, strFromU8 } from 'fflate';
 import type { IndexedMesh } from '../mesh/types';
 
-export interface LoadedObject { name: string; mesh: IndexedMesh }
+/** Bauteil einer Bambu/Orca-3MF: normal_part wird gedruckt, negative_part abgezogen, modifier_part/support_* nur Einstellungen. */
+export interface LoadedPart { name: string; type: string; mesh: IndexedMesh }
+/** mesh = nur die gedruckten Teile (normal_part); parts listet alle Bauteile, wenn die Datei sie unterscheidet. */
+export interface LoadedObject { name: string; mesh: IndexedMesh; parts?: LoadedPart[] }
 
 export function parseFile(name: string, data: ArrayBuffer): LoadedObject[] {
   const ext = name.toLowerCase().split('.').pop();
@@ -107,8 +110,31 @@ function parseModelXml(xml: string, path: string, store: Map<string, ObjDef>) {
   }
 }
 
+/** Liest Metadata/model_settings.config (Bambu Studio / OrcaSlicer): Objekt-ID → Bauteil-ID → Typ und Name. */
+function partSettings(xml: string | null) {
+  const map = new Map<string, Map<string, { type: string; name: string | null }>>();
+  if (!xml) return map;
+  const objRe = /<object\s+id="([^"]+)"[^>]*>([\s\S]*?)<\/object>/g;
+  let om: RegExpExecArray | null;
+  while ((om = objRe.exec(xml))) {
+    const parts = new Map<string, { type: string; name: string | null }>();
+    const pr = /<part\s+([^>]*)>([\s\S]*?)<\/part>/g;
+    let pm: RegExpExecArray | null;
+    while ((pm = pr.exec(om[2]))) {
+      const id = attr(pm[1], 'id'), type = attr(pm[1], 'subtype') ?? 'normal_part';
+      const nm = /<metadata\s+key="name"\s+value="([^"]*)"/.exec(pm[2]);
+      if (id) parts.set(id, { type, name: nm ? nm[1] : null });
+    }
+    map.set(om[1], parts);
+  }
+  return map;
+}
+
 export function parse3MF(bytes: Uint8Array): LoadedObject[] {
-  const files = unzipSync(bytes, { filter: (f) => f.name.toLowerCase().endsWith('.model') });
+  const files = unzipSync(bytes, { filter: (f) => { const n = f.name.toLowerCase(); return n.endsWith('.model') || n === 'metadata/model_settings.config'; } });
+  const cfgKey = Object.keys(files).find((p) => p.toLowerCase() === 'metadata/model_settings.config');
+  const settings = partSettings(cfgKey ? strFromU8(files[cfgKey]) : null);
+  if (cfgKey) delete files[cfgKey];
   const store = new Map<string, ObjDef>();
   for (const [p, data] of Object.entries(files)) parseModelXml(strFromU8(data), p, store);
   const rootPath = Object.keys(files).find((p) => p.toLowerCase() === '3d/3dmodel.model') ?? Object.keys(files)[0];
@@ -118,26 +144,60 @@ export function parse3MF(bytes: Uint8Array): LoadedObject[] {
   let im: RegExpExecArray | null;
   while ((im = itemRe.exec(rootXml))) {
     const id = attr(im[1], 'objectid')!;
+    if (attr(im[1], 'printable') === '0') continue;
     const path = (attr(im[1], 'p:path') ?? rootPath).replace(/^\//, '');
-    const pos: number[] = [];
-    const idx: number[] = [];
-    const visit = (key: string, m: Mat, depth: number) => {
+    type Acc = { pos: number[]; idx: number[] };
+    const visit = (key: string, m: Mat, depth: number, acc: Acc) => {
       const def = store.get(key);
       if (!def || depth > 16) return;
       if (def.verts && def.tris) {
-        const base = pos.length / 3;
+        const base = acc.pos.length / 3;
         const v = def.verts;
         for (let i = 0; i < v.length; i += 3) {
           const x = v[i], y = v[i + 1], z = v[i + 2];
-          pos.push(x * m[0] + y * m[3] + z * m[6] + m[9], x * m[1] + y * m[4] + z * m[7] + m[10], x * m[2] + y * m[5] + z * m[8] + m[11]);
+          acc.pos.push(x * m[0] + y * m[3] + z * m[6] + m[9], x * m[1] + y * m[4] + z * m[7] + m[10], x * m[2] + y * m[5] + z * m[8] + m[11]);
         }
-        for (let i = 0; i < def.tris.length; i++) idx.push(def.tris[i] + base);
+        for (let i = 0; i < def.tris.length; i++) acc.idx.push(def.tris[i] + base);
       }
-      for (const c of def.comps) visit(c.path + '#' + c.id, mul(c.m, m), depth + 1);
+      for (const c of def.comps) visit(c.path + '#' + c.id, mul(c.m, m), depth + 1, acc);
     };
-    visit(path + '#' + id, parseMat(attr(im[1], 'transform')), 0);
-    if (idx.length) out.push({ name: store.get(path + '#' + id)?.name ?? `Objekt ${id}`, mesh: { positions: new Float32Array(pos), indices: new Uint32Array(idx) } });
+    const key = path + '#' + id, root = store.get(key);
+    if (!root) continue;
+    const m0 = parseMat(attr(im[1], 'transform'));
+    const cfg = settings.get(id);
+    const toMesh = (a: Acc): IndexedMesh => ({ positions: new Float32Array(a.pos), indices: new Uint32Array(a.idx) });
+    const parts: LoadedPart[] = [];
+    if (root.comps.length && !root.verts) {
+      for (const c of root.comps) {
+        const acc: Acc = { pos: [], idx: [] };
+        visit(c.path + '#' + c.id, mul(c.m, m0), 1, acc);
+        if (!acc.idx.length) continue;
+        const ps = cfg?.get(c.id);
+        parts.push({ name: ps?.name ?? store.get(c.path + '#' + c.id)?.name ?? `Teil ${c.id}`, type: ps?.type ?? 'normal_part', mesh: toMesh(acc) });
+      }
+    } else {
+      const acc: Acc = { pos: [], idx: [] };
+      visit(key, m0, 0, acc);
+      if (acc.idx.length) parts.push({ name: root.name, type: 'normal_part', mesh: toMesh(acc) });
+    }
+    const normal = parts.filter((p) => p.type === 'normal_part');
+    if (!normal.length) continue;
+    out.push({ name: root.name, mesh: mergeMeshes(normal.map((p) => p.mesh)), parts: parts.length > 1 ? parts : undefined });
   }
   if (!out.length) throw new Error('In der 3MF wurden keine Netze gefunden.');
   return out;
+}
+
+export function mergeMeshes(list: IndexedMesh[]): IndexedMesh {
+  if (list.length === 1) return list[0];
+  let nv = 0, ni = 0;
+  for (const m of list) { nv += m.positions.length; ni += m.indices.length; }
+  const pos = new Float32Array(nv), idx = new Uint32Array(ni);
+  let ov = 0, oi = 0;
+  for (const m of list) {
+    pos.set(m.positions, ov);
+    for (let i = 0; i < m.indices.length; i++) idx[oi + i] = m.indices[i] + ov / 3;
+    ov += m.positions.length; oi += m.indices.length;
+  }
+  return { positions: pos, indices: idx };
 }
