@@ -41,6 +41,45 @@ export class Viewer {
     this.camera.updateProjectionMatrix();
   }
 
+  /** Wie onPick, liefert zusätzlich die Dreiecksnummer und die gedrückten Zusatztasten. */
+  onPickTri(cb: (tri: number, pos: [number, number, number], n: [number, number, number], ev: PointerEvent) => void) {
+    const dom = this.renderer.domElement;
+    let down: [number, number] | null = null;
+    dom.addEventListener('pointerdown', (e) => (down = [e.clientX, e.clientY]));
+    dom.addEventListener('pointerup', (e) => {
+      if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
+      const target = this.model.children[0];
+      if (!target) return;
+      const r = dom.getBoundingClientRect();
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), this.camera);
+      const hit = ray.intersectObject(target, false)[0];
+      if (!hit || !hit.face || hit.faceIndex == null) return;
+      const p = hit.point.clone().sub(this.offset), n = hit.face.normal.clone();
+      cb(hit.faceIndex, [p.x, p.y, p.z], [n.x, n.y, n.z], e);
+    });
+  }
+
+  /** Färbt ausgewählte Dreiecke blau, ohne die Geometrie neu aufzubauen. */
+  paint(sel: Uint8Array | null) {
+    const m = this.model.children[0] as THREE.Mesh | undefined;
+    if (!m) return;
+    const col = m.geometry.getAttribute('color') as THREE.BufferAttribute;
+    const a = col.array as Float32Array;
+    const nt = a.length / 9;
+    for (let t = 0; t < nt; t++) {
+      const on = sel && sel[t];
+      const r = on ? 0.25 : 0.85, g = on ? 0.55 : 0.66, b = on ? 0.95 : 0.25;
+      for (let k = 0; k < 3; k++) { const o = (t * 3 + k) * 3; a[o] = r; a[o + 1] = g; a[o + 2] = b; }
+    }
+    col.needsUpdate = true;
+  }
+
+  /** Entfernt Hilfskörper (Overlays) wieder, das Modell bleibt. */
+  clearOverlays() {
+    while (this.model.children.length > 1) this.model.remove(this.model.children[this.model.children.length - 1]);
+  }
+
   /** Klick auf die Modelloberfläche (ohne Ziehen): Punkt und Flächennormale in Modellkoordinaten. */
   onPick(cb: (pos: [number, number, number], n: [number, number, number]) => void) {
     const dom = this.renderer.domElement;

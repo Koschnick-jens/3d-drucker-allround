@@ -2,6 +2,7 @@ export interface AppModule { id: string; title: string; icon: string; ready: boo
 
 export const MODULES: AppModule[] = [
   { id: 'repair', title: 'Prüfen & Reparieren', icon: '🩺', ready: true, desc: 'Modell laden, Fehler finden und automatisch reparieren.', plan: [] },
+  { id: 'edit', title: 'Bearbeiten (Editor)', icon: '✏️', ready: true, desc: 'Flächen per Klick auswählen, löschen, Löcher schließen, Modell an beliebiger Ebene teilen.', plan: [] },
   { id: 'purpose', title: 'Einsatzzweck optimieren', icon: '🎯', ready: true, desc: 'Deko oder mechanisches Bauteil – Ausrichtung, Wände, Naht und Verstärkungen passend zum Zweck.', plan: ['Ausrichtung nach Oberfläche (Deko) oder Lastrichtung (Mechanik)', 'Wandanzahl, Top/Bottom und Naht-Position', 'Verstärkungszonen an Bohrungen und dünnen Stellen als Modifier'] },
   { id: 'support', title: 'Stützen optimieren', icon: '🌲', ready: true, desc: 'Überhang-Analyse und leicht lösbare Stützen.', plan: ['Baum- vs. Normalstützen je Geometrie', 'Z-Abstand und Interface je Filament', 'Support-Blocker/-Enforcer in die 3MF schreiben'] },
   { id: 'infill', title: 'Infill je Bereich', icon: '🧱', ready: true, desc: 'Bereiche markieren und Infill-Muster und Dichte je Bereich festlegen.', plan: ['Automatische Erkennung von Schraubenlöchern und Lastpfaden', 'Modifier-Volumen mit eigenem Infill', 'Export für Bambu Studio und OrcaSlicer'] },

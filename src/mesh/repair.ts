@@ -117,7 +117,7 @@ export function signedVolume(m: IndexedMesh): number {
 }
 
 /** Schließt Löcher: jede offene Randschleife wird mit einem Fächer um ihren Schwerpunkt gefüllt. */
-function fillHoles(m: IndexedMesh): { mesh: IndexedMesh; holes: number } {
+export function fillHoles(m: IndexedMesh): { mesh: IndexedMesh; holes: number } {
   const ix = m.indices;
   const edges = buildEdges(ix);
   const nxt = new Map<number, number[]>();
