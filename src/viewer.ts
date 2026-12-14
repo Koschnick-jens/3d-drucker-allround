@@ -30,9 +30,10 @@ export class Viewer {
     this.camera.position.set(300, -350, 280);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.6));
+    this.hemi = new THREE.HemisphereLight(0xffffff, 0x445566, 1.6);
+    this.scene.add(this.hemi);
     const dir = new THREE.DirectionalLight(0xffffff, 2.2);
-    dir.position.set(200, -300, 500);
+    dir.position.set(200, -300, 500); this.dirLight = dir;
     this.scene.add(dir, this.plate, this.model);
     new ResizeObserver(() => this.resize()).observe(el);
     this.resize();
@@ -219,6 +220,55 @@ export class Viewer {
     const m = this.model.children[0] as THREE.Mesh | undefined;
     if (m) this.applyXray(m);
     for (const c of this.model.children) if (c.userData.solid) this.applyXray(c as THREE.Mesh);
+  }
+  private hemi!: THREE.HemisphereLight;
+  private dirLight!: THREE.DirectionalLight;
+  private glowLights: THREE.PointLight[] = [];
+  /**
+   * „Licht an“: dunkle Szene, Figur leuchtet von innen. Grobe Näherung für lichtdurchlässiges Filament:
+   * Helligkeit je Punkt fällt mit dem Abstand zur Lichtquelle (Streulänge L) und mit der Wandstärke (Dämpfung).
+   */
+  glow(on: { sources: { pos: [number, number, number]; power: number; color: number }[]; spread: number; trans: number; tint: number } | null) {
+    for (const l of this.glowLights) this.scene.remove(l);
+    this.glowLights = [];
+    const targets = this.model.children.filter((c, i) => (i === 0 || c.userData.solid) && (c as THREE.Mesh).isMesh) as THREE.Mesh[];
+    if (!on) {
+      this.scene.background = new THREE.Color(0x1d2127); this.hemi.intensity = 1.6; this.dirLight.intensity = 2.2;
+      for (const m of targets) if (m.userData.litMat) {
+        const g = m.geometry as THREE.BufferGeometry;
+        if (m.userData.litCol) g.setAttribute('color', m.userData.litCol); else g.deleteAttribute('color');
+        m.material = m.userData.litMat; delete m.userData.litMat; delete m.userData.litCol;
+      }
+      return;
+    }
+    this.scene.background = new THREE.Color(0x07080a); this.hemi.intensity = 0.05; this.dirLight.intensity = 0.04;
+    const tint = new THREE.Color(on.tint);
+    for (const m of targets) {
+      const g = m.geometry as THREE.BufferGeometry, pos = g.getAttribute('position') as THREE.BufferAttribute, nrm = g.getAttribute('normal') as THREE.BufferAttribute | undefined;
+      const col = new Float32Array(pos.count * 3);
+      const cs = on.sources.map((s) => ({ p: s.pos, k: s.power, c: new THREE.Color(s.color) }));
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+        let r = 0, gg = 0, b = 0;
+        for (const s of cs) {
+          const dx = x - s.p[0], dy = y - s.p[1], dz = z - s.p[2], d = Math.sqrt(dx * dx + dy * dy + dz * dz) + 1e-3;
+          // Licht trifft die Wand von innen: Flächen, die von der Quelle weg nach außen zeigen, leuchten am stärksten
+          let facing = 1; if (nrm) facing = 0.55 + 0.45 * Math.max(0, (nrm.getX(i) * dx + nrm.getY(i) * dy + nrm.getZ(i) * dz) / d);
+          const e = s.k * on.trans * facing * Math.exp(-d / on.spread) / (1 + (d / (on.spread * 1.5)) ** 2);
+          r += e * s.c.r; gg += e * s.c.g; b += e * s.c.b;
+        }
+        const t = (v: number) => 1 - Math.exp(-v * 2.2); // weich begrenzen
+        col[i * 3] = 0.03 + t(r) * tint.r; col[i * 3 + 1] = 0.03 + t(gg) * tint.g; col[i * 3 + 2] = 0.035 + t(b) * tint.b;
+      }
+      if (!m.userData.litMat) { m.userData.litMat = m.material; m.userData.litCol = g.getAttribute('color') ?? null; }
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      m.material = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    }
+    for (const s of on.sources.slice(0, 4)) {
+      const L = new THREE.PointLight(s.color, 400 * s.power, 0, 2);
+      L.position.set(s.pos[0], s.pos[1], s.pos[2]).add(this.offset);
+      this.scene.add(L); this.glowLights.push(L);
+    }
   }
   /** Festes (gedrucktes) Teil zusätzlich zum Hauptmodell, folgt der Röntgen-Ansicht. */
   addSolid(m: IndexedMesh, color = 0xd9a840) {

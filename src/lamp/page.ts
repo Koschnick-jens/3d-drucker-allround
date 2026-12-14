@@ -19,7 +19,7 @@ type Mat4 = Parameters<Manifold['transform']>[0];
 const fmt = (n: number, d = 0) => n.toLocaleString('de-DE', { maximumFractionDigits: d, minimumFractionDigits: d });
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-interface Light { id: number; def: LightDef; bulb: Bulb; pos: V3; n: V3; sink: number; cut: boolean; cable: boolean; check?: string[]; level?: 'ok' | 'warn' | 'error'; gap?: number; dims: { sockD: number; sockH: number; bulbD: number; bulbL: number; colD: number; colH: number }; meas?: { h: number; free: number; per: number; need: number; mat: boolean }[] }
+interface Light { id: number; def: LightDef; bulb: Bulb; pos: V3; n: V3; sink: number; cut: boolean; cable: boolean; /** im Sockel, leuchtet von unten durch ein Lichtfenster in die Figur */ base?: boolean; check?: string[]; level?: 'ok' | 'warn' | 'error'; gap?: number; dims: { sockD: number; sockH: number; bulbD: number; bulbL: number; colD: number; colH: number }; meas?: { h: number; free: number; per: number; need: number; mat: boolean }[] }
 type StripMode = 'wall' | 'chan' | 'out';
 const STRIP_MODES: { id: StripMode; name: string }[] = [
   { id: 'wall', name: 'innen an der Wand, mit Führung (Figur wird ausgehöhlt)' },
@@ -84,6 +84,7 @@ export function mountLamp(root: HTMLElement) {
   let work: IndexedMesh | null = null;
   let workFor: IndexedMesh | null = null;
   let measLines: Float32Array | null = null;
+  let userPickedStrip = false, userPickedType = false, glowOn = false, glowMat: 'natural' | 'white' | 'clear' | 'opaque' = 'natural';
   let gGap: number | null = null, gH = 1.5, gLip = 1.0;
   /** Innenabstand der L-Leisten: frei einstellbar, sonst Streifenbreite + 0,3 mm */
   const gapFor = (wd: number) => gGap ?? wd + 0.3;
@@ -97,6 +98,8 @@ export function mountLamp(root: HTMLElement) {
       <span id="l-hpos" class="muted" style="min-width:64px;text-align:center"></span>
       <button id="l-redo" class="btn" title="Einen Schritt vor" disabled>Vor ↷</button>
       <label class="btn" title="Figur durchsichtig, Innenteile sichtbar"><input type="checkbox" id="l-xray" style="margin-right:6px">Röntgen</label>
+      <button id="l-glow" class="btn" title="Vorschau: wie die Figur mit eingeschaltetem Licht leuchten könnte (Näherung)">💡 Licht an</button>
+      <select id="l-glowmat" class="btn" title="Filament für die Licht-Vorschau"><option value="natural">PETG Natur/Transluzent</option><option value="white">Weiß (Lithophane)</option><option value="clear">PETG Klar</option><option value="opaque">deckend (dunkel)</option></select>
       <button id="l-guide" class="btn" title="Aufbau, Stückliste, Kabelquerschnitt">📄 Anleitung</button>
       <button id="l-yaml" class="btn" title="ESPHome-Konfiguration für den ESP32-C3">⬇ ESP-Programm</button>
       <button id="l-apply" class="btn" disabled>Für alle Module übernehmen</button>
@@ -175,7 +178,7 @@ export function mountLamp(root: HTMLElement) {
     }
     return segs.length ? w.Manifold.union(segs) : w.Manifold.sphere(0.01, 4);
   }
-  const HOLLOW_WALL = 2.4, HOLLOW_MAX_TRIS = 1500000;
+  let HOLLOW_WALL = 2.4; const HOLLOW_MAX_TRIS = 1500000;
   /** Ausschnitt bzw. Führung für einen Streifen. mode 'wall' liefert die Führungsrippen (werden angefügt, nicht abgezogen). */
   function stripCut(w: ManifoldToplevel, s: Strip, mode: StripMode = s.mode) {
     const wd = s.wd + 0.6, P = stripPath(s);
@@ -446,8 +449,33 @@ export function mountLamp(root: HTMLElement) {
   }
   const saveVis = () => { try { localStorage.setItem('kp-lamp-layers', JSON.stringify(vis)); } catch { /* egal */ } };
 
+  // ---------- Licht an/aus (Vorschau, grobe Näherung) ----------
+  const GLOW_MATS: Record<string, { name: string; spread: number; wallScale: number; gain: number; tint: number }> = {
+    natural: { name: 'PETG Natur/Transluzent', spread: 30, wallScale: 3, gain: 1.7, tint: 0xfff0dc },
+    white: { name: 'Weiß (Lithophane)', spread: 18, wallScale: 1.4, gain: 2.0, tint: 0xffffff },
+    clear: { name: 'PETG Klar', spread: 48, wallScale: 6, gain: 1.4, tint: 0xffffff },
+    opaque: { name: 'deckend (dunkel)', spread: 6, wallScale: 0.5, gain: 0.4, tint: 0x9a8f80 },
+  };
+  function glowParams(dz: number) {
+    const gm = GLOW_MATS[glowMat], sources: { pos: V3; power: number; color: number }[] = [];
+    const warm = 0xffd9a8;
+    for (const l of lights) {
+      const pw = Math.min(3, Math.max(0.5, lwatt(l) / 2.5));
+      const off = l.base ? 3 : l.dims.sockH - l.sink + l.dims.bulbL / 2;
+      sources.push({ pos: [l.pos[0] + l.n[0] * off, l.pos[1] + l.n[1] * off, l.pos[2] + l.n[2] * off + dz], power: pw, color: warm });
+    }
+    for (const s of strips) {
+      const P = stripPath(s), every = Math.max(1, Math.round(P.length / Math.max(1, stripLen(s) / 12)));
+      const pts = P.filter((_, i) => i % every === 0);
+      const perM = sWatt(s) / Math.max(0.01, stripLen(s) / 1000);
+      for (const q of pts) sources.push({ pos: [q.pos[0] - q.n[0] * (HOLLOW_WALL + 1), q.pos[1] - q.n[1] * (HOLLOW_WALL + 1), q.pos[2] - q.n[2] * (HOLLOW_WALL + 1) + dz], power: Math.min(1.2, Math.max(0.25, perM / 14.4 * 0.6)), color: warm });
+    }
+    return { sources, spread: gm.spread, trans: gm.gain * Math.exp(-HOLLOW_WALL / gm.wallScale), tint: gm.tint };
+  }
+
   // ---------- Vorschau ----------
   async function ghosts() {
+    viewer.glow(null);
     viewer.clearOverlays();
     if (!store.model) return;
     const w = await manifold();
@@ -478,7 +506,7 @@ export function mountLamp(root: HTMLElement) {
       // fertige Lampe: Geister verdeckt zeichnen (Innenteile nur mit Röntgen oder ausgeblendeter Figur sichtbar)
       const dt = !!result;
       const has: Partial<Record<LayerKey, boolean>> = { figur: true };
-      const draw = (k: LayerKey, a: IndexedMesh[], col: number, op: number) => { if (!a.length) return; has[k] = true; if (vis[k]) viewer.addOverlay(sh(a), col, op, dt); };
+      const draw = (k: LayerKey, a: IndexedMesh[], col: number, op: number) => { if (!a.length) return; has[k] = true; if (vis[k] && !glowOn) viewer.addOverlay(sh(a), col, op, dt); };
       draw('fassung', socks, LAYER_COL.fassung, 0.85);
       draw('leucht', bulbs, LAYER_COL.leucht, 0.55);
       draw('streifen', st, LAYER_COL.streifen, 0.9);
@@ -486,7 +514,7 @@ export function mountLamp(root: HTMLElement) {
       draw('schalter', sws, LAYER_COL.schalter, 0.8);
       draw('buchse', usbG, LAYER_COL.buchse, 0.85);
       draw('esp', parts, LAYER_COL.esp, 0.85);
-      if (plinthG) { has.sockel = true; if (vis.sockel) viewer.addOverlay([plinthG], LAYER_COL.sockel, 0.3); }
+      if (plinthG) { has.sockel = true; if (vis.sockel && !glowOn) viewer.addOverlay([plinthG], LAYER_COL.sockel, 0.3); }
       if (result) {
         const rp = result.parts;
         if (rp?.sockel) { has.sockel = true; if (vis.sockel) viewer.addSolid(rp.sockel, LAYER_COL.sockel); }
@@ -496,8 +524,9 @@ export function mountLamp(root: HTMLElement) {
       }
       viewer.setMainVisible(vis.figur);
       if (measLines) { has.mess = true; if (vis.mess) viewer.addLines(measLines, 0x2fbf71); }
-      if (vis.labels) for (const L of labelList(dz)) if (vis[L.k] && (has[L.k] || (L.k === 'fassung' && has.leucht) || (L.k === 'saeule' && has.fassung))) viewer.addLabel(L.t, L.p, '#' + LAYER_COL[L.k].toString(16).padStart(6, '0'));
+      if (vis.labels && !glowOn) for (const L of labelList(dz)) if (vis[L.k] && (has[L.k] || (L.k === 'fassung' && has.leucht) || (L.k === 'saeule' && has.fassung))) viewer.addLabel(L.t, L.p, '#' + LAYER_COL[L.k].toString(16).padStart(6, '0'));
       renderLayers(has);
+      if (glowOn) viewer.glow(glowParams(dz));
     } catch (e) { say((e as Error).message, 'error'); }
     gc.end();
   }
@@ -656,6 +685,7 @@ export function mountLamp(root: HTMLElement) {
       const vol = store.printer.volume;
       let need = 1;
       for (const l of lights) {
+        if (l.base) { l.check = ['Im Sockel unter der Figur: leuchtet durch ein Lichtfenster von unten in die Figur. Mit lichtdurchlässigem Filament (Weiß, Natur/Transluzent) leuchtet die ganze Figur.']; l.level = 'ok'; continue; }
         const out: string[] = [];
         let level: Light['level'] = 'ok';
         const b = lightBodies(w, l, 0);
@@ -770,7 +800,9 @@ export function mountLamp(root: HTMLElement) {
       const cuts: Manifold[] = [];
       const posts: Manifold[] = [], cables: Manifold[] = [];
       const extra: IndexedMesh[] = [];
+      const baseLights = lights.filter((l) => l.base);
       for (const l of lights) {
+        if (l.base) continue;
         const b = lightBodies(w, l);
         if (l.def.column) { extra.push(toIndexed(place(columnPart(w, l), l))); if (l.cut) cuts.push(place(b.bulb, l)); }
         if (b.sock) cuts.push(place(b.sock, l));
@@ -850,6 +882,17 @@ export function mountLamp(root: HTMLElement) {
         }
       } else if (usb && usbAt) { const uc = usbBody(w, false); M = M.subtract(uc); }
       if (touchCut) { M = M.subtract(touchCut); if (touchFrame) M = M.add(touchFrame); }
+      // Ring im Sockel: Tasche unter der Decke (von unten zugänglich) + Lichtfenster nach oben in die Figur
+      if (baseLights.length) {
+        const bc: Manifold[] = [];
+        for (const l of baseLights) {
+          const r = l.dims.sockD / 2 + 0.5, top = l.pos[2], rw = Math.max(5, l.dims.sockD / 2 - 5);
+          bc.push(w.Manifold.cylinder(l.dims.sockH + 22, r, r, 96).translate([l.pos[0], l.pos[1], top + 1 - l.dims.sockH - 22]));
+          bc.push(w.Manifold.cylinder(plate.t + 12, rw, rw, 96).translate([l.pos[0], l.pos[1], top]));
+        }
+        M = M.subtract(w.Manifold.union(bc));
+        notes.push('LED-Ring sitzt in einer Tasche unter der Sockeldecke (von unten mit Heißkleber fixieren); darüber ein Lichtfenster in die Figur.');
+      }
       if (hollow && didHollow) notes.push('Slicer: Stützen auf „nur auf Druckbett“ stellen – Stützen im geschlossenen Inneren der Figur bekommt man nicht mehr heraus. Die Hohlraum-Decke im Boden ist als 45°-Dach geformt und braucht keine Stützen.');
       if (!lights.length && !strips.length) notes.push('Noch kein Leuchtmittel gesetzt – nur Figur und Bodenplatte erzeugt.');
       if (notes.length) pw = [pw, ...notes].filter(Boolean).join(' ');
@@ -989,6 +1032,15 @@ export function mountLamp(root: HTMLElement) {
       ${h.rows.length ? `<table class="stats">${h.rows.map((r) => `<tr><td>${esc(r.name)}</td><td>Leuchtmittel ~${fmt(r.src)} °C → Kunststoff ~${fmt(r.part)} °C</td></tr>`).join('')}</table>
         <div class="issue ${warns.some((x) => x.level === 'error') ? 'error' : warns.length ? 'warn' : 'ok'}">Material: <b>${mat ? mat.name : '–'}</b>${own ? ' (deine Wahl, links unter „Mein Material“)' : ' (Empfehlung)'}${own && h.rec && h.rec.id !== own.id ? ` · Empfehlung wäre <b>${h.rec.name}</b>` : ''}${!h.rec ? ' · Kein gängiges Filament hat hier genug Reserve – Leuchtmittel mit weniger Wärme wählen oder mehr Abstand.' : ''}</div>
         ${warns.map((x) => `<div class="issue ${x.level}">⚠ ${esc(x.text)}</div>`).join('')}
+        <details class="lightmat" ${lights.some((l) => l.base) ? 'open' : ''}><summary><b>Lichtdurchlässiges Filament</b> – damit die Figur selbst leuchtet</summary>
+          <table class="stats">
+            <tr><td><b>PETG Natur / Transluzent</b></td><td>sehr heller, warmer Schein; LED-Punkte schimmern bei dünner Wand durch → 1,6–2,4 mm Wand, Ring nicht direkt unter dünnen Stellen. Hitzefest genug für 5-V-LEDs.</td></tr>
+            <tr><td><b>Weiß (PLA/PETG, „Lithophane-Weiß“)</b></td><td>gleichmäßiges, diffuses Leuchten wie ein Lithophane; braucht dünne Wände → 1,2–1,6 mm, bei 2,4 mm deutlich dunkler.</td></tr>
+            <tr><td><b>PETG Klar</b></td><td>am hellsten, zeigt aber Innenleben (Führungen, Halter) → nur mit Mattierung oder innerem Diffusor.</td></tr>
+            <tr><td><b>Nicht geeignet</b></td><td>dunkle und deckende Farben, Silk-PLA (glänzt, lässt kaum Licht durch), CF-gefüllte Filamente.</td></tr>
+          </table>
+          <p class="muted">Slicer: Figur ausgehöhlt lassen bzw. 0 % Füllung und 2–3 Wandlinien, damit die Wand dünn und gleichmäßig ist. Ein kleines Probestück (Wandstärke 1,2 / 1,6 / 2,4 mm) mit dem LED-Ring dahinter zeigt am schnellsten, welche Wand dir gefällt.</p>
+        </details>
         <p class="muted">Schätzung: Oberflächentemperatur des Leuchtmittels, Zuschlag für wenig Belüftung, Abnahme mit dem Abstand. Nach dem Bau 1 Stunde laufen lassen und mit der Hand/einem Thermometer prüfen. Abstand ${lights.some((l) => l.gap != null) ? 'aus der Prüfung' : 'geschätzt – „prüfen“ misst ihn genau'}.</p>` : '<p class="muted">Erst ein Leuchtmittel setzen.</p>'}
 
       <h4>3 · Schalter</h4>
@@ -1011,7 +1063,7 @@ export function mountLamp(root: HTMLElement) {
         ${(() => { const hmax = Math.max(0, ...plan.parts.filter((p) => p.dims[0]).map((p) => Math.min(...p.dims))); return hmax && plateOn && hmax + 3 > plate.cavity ? `<div class="issue warn">Hohlraum im Fuß (${plate.cavity} mm) ist für die Bauteile knapp – Hohlraum-Höhe auf mind. ${Math.ceil(hmax + 3)} mm stellen.</div>` : ''; })()}` : '<p class="muted">Erst ein Leuchtmittel setzen – die Spannung ergibt sich daraus.</p>'}
 
       <h4>5 · Figur &amp; Bodenplatte</h4>
-      <label class="inline"><b>Figur aushöhlen</b><input type="checkbox" id="l-hollow" ${hollow ? 'checked' : ''}><span class="muted">${store.model.mesh.indices.length / 3 > HOLLOW_MAX_TRIS ? 'bei so feinen Modellen besser im Slicer: 0 % Infill, 3–4 Wände' : '2,4 mm Wand'}</span></label>
+      <label class="inline"><b>Figur aushöhlen</b><input type="checkbox" id="l-hollow" ${hollow ? 'checked' : ''}><span class="muted">${store.model.mesh.indices.length / 3 > HOLLOW_MAX_TRIS ? 'bei so feinen Modellen besser im Slicer: 0 % Infill, 3–4 Wände' : ''}</span> <span class="muted">Wand</span> <input type="number" id="l-hwall" value="${HOLLOW_WALL}" min="1.2" max="6" step="0.2" style="width:56px"><span class="muted">mm (weißes/transluzentes Filament: 1,2–1,6 mm leuchtet heller)</span></label>
       <label class="inline"><b>Bodenplatte</b><input type="checkbox" id="l-plate" ${plateOn ? 'checked' : ''}></label>
       ${plateOn ? `<label class="inline"><b>Boden</b><select id="l-floor"><option value="auto" ${floorMode === 'auto' ? 'selected' : ''}>automatisch</option><option value="figure" ${floorMode === 'figure' ? 'selected' : ''}>in der Figur (Standfläche)</option><option value="plinth" ${floorMode === 'plinth' ? 'selected' : ''}>Sockel unter der Figur</option></select></label>
         <p class="muted">${(() => { const r = ratioCache(); return r == null ? 'Prüfe den Platz im Fuß …' : r < 0.12 ? `Standfläche nur ${fmt(r * 100)} % der Grundfläche (z. B. liegende Figur) – automatisch kommt ein Sockel darunter, Platte und Elektronik sitzen im Sockel.` : room < FLOOR_ROOM_MIN ? `Die Figur steht auf ${fmt(r * 100)} % ihrer Grundfläche, aber auf mehreren dünnen Teilen (Beine, Hände) – der größte Innenraum im Fuß hat nur ${fmt(room, 0)} mm² (nötig ca. ${FLOOR_ROOM_MIN} mm² für Platte + ESP32). Automatisch kommt deshalb ein Sockel darunter.` : `Standfläche ${fmt(r * 100)} % der Grundfläche, Innenraum im Fuß ${fmt(room, 0)} mm² – die Platte kommt in die Figur.`; })()} Andere Seite als Boden: Rechtsklick auf die Figur.</p>
@@ -1032,7 +1084,7 @@ export function mountLamp(root: HTMLElement) {
       <button class="btn primary" id="l-build">Lampe erzeugen</button>
       ${result ? '<p class="muted">Fertig – oben als 3MF herunterladen (Figur und Bodenplatte als getrennte Teile). Fassungen, Leuchtmittel und Elektronik werden nicht gedruckt, sie zeigen nur die Lage.</p>' : '<p class="muted">Schneidet Fassungen, Platz für die Leuchtmittel, Kabelkanäle, LED-Nuten und Schalter aus und setzt die Bodenplatte ein.</p>'}`;
 
-    q<HTMLSelectElement>('#l-type').onchange = (e) => { lightDef = LIGHTS.find((l) => l.id === (e.target as HTMLSelectElement).value)!; bulbId = lightDef.bulbs[0]?.id ?? ''; mode = null; pendingA = null; panel(); };
+    q<HTMLSelectElement>('#l-type').onchange = (e) => { lightDef = LIGHTS.find((l) => l.id === (e.target as HTMLSelectElement).value)!; userPickedStrip = !!lightDef.strip && !lightDef.column; userPickedType = true; bulbId = lightDef.bulbs[0]?.id ?? ''; mode = null; pendingA = null; panel(); };
     const bs = root.querySelector<HTMLSelectElement>('#l-bulb'); if (bs) bs.onchange = () => (bulbId = bs.value);
     q('#l-place').onclick = () => { if (mode === 'strip' && pendingA) { mode = null; pendingA = null; say('LED-Verlauf fertig.'); showModel(); panel(); return; } mode = lightDef.strip && !lightDef.column ? 'strip' : 'light'; pendingA = null; say(lightDef.strip && !lightDef.column ? 'Auf den Anfang des LED-Streifens klicken.' : 'Auf die Stelle klicken, an der die Fassung sitzen soll – das Licht zeigt von der Fläche weg.'); panel(); };
     P.querySelectorAll<HTMLInputElement>('[data-sink]').forEach((x) => (x.onchange = () => { const l = lights.find((y) => y.id === +x.dataset.sink!)!; l.sink = Math.max(0, +x.value); l.check = undefined; result = null; showModel(); panel(); }));
@@ -1089,6 +1141,7 @@ export function mountLamp(root: HTMLElement) {
     q<HTMLSelectElement>('#l-sw').onchange = (e) => { sw = SWITCHES.find((s) => s.id === (e.target as HTMLSelectElement).value)!; if (sw.shape === 'none') swAt = null; result = null; showModel(); panel(); };
     const sp = root.querySelector<HTMLButtonElement>('#l-swplace'); if (sp) sp.onclick = () => { mode = 'switch'; say('Auf die Stelle klicken, an der der Schalter sitzen soll.'); panel(); };
     q<HTMLInputElement>('#l-esp').onchange = (e) => { esp = (e.target as HTMLInputElement).checked; panel(); };
+    const hw = root.querySelector<HTMLInputElement>('#l-hwall'); if (hw) hw.onchange = () => { HOLLOW_WALL = Math.min(6, Math.max(1.2, +hw.value || 2.4)); result = null; ghosts(); panel(); };
     q<HTMLInputElement>('#l-hollow').onchange = (e) => { hollow = (e.target as HTMLInputElement).checked; result = null; };
     q<HTMLInputElement>('#l-plate').onchange = (e) => { plateOn = (e.target as HTMLInputElement).checked; result = null; panel(); };
     const jn = root.querySelector<HTMLSelectElement>('#l-join'); if (jn) jn.onchange = () => { plate.join = jn.value as PlateJoin; plate.wall = Math.max(plate.wall, PLATE_JOINS.find((j) => j.id === plate.join)!.minWall); result = null; panel(); };
@@ -1223,6 +1276,8 @@ export function mountLamp(root: HTMLElement) {
       }
     } catch { /* kein Weg */ }
     gc.end();
+    // keine Mini-Streifen: unter 3 cm lohnt sich kein Streifen
+    if (len > 0 && len < 30) { strips = []; shaftAt = null; len = 0; }
     return len;
   }
   async function autoFill() {
@@ -1235,29 +1290,52 @@ export function mountLamp(root: HTMLElement) {
     else miss.push('Figur ist zu fein zum Aushöhlen im Browser – im Slicer 0 % Infill und 3–4 Wände einstellen');
     const chosen = lightDef, chosenBulb = bulbId;
     const stripType = sType.volts.includes(sVolt) ? sType : STRIP_TYPES[0];
-    if (chosen.strip && !chosen.column) {
+    const at0 = (v: Volt) => (sType.volts.includes(v) ? sType : STRIP_TYPES.find((t) => t.volts.includes(v)) ?? STRIP_TYPES[0]);
+    // Figurform: schlank und hoch (stehende Figur auf kleinem Fuß) → LED-Ring im Sockel leuchtet sie von unten durch
+    const wb = wbox(), hh = wb.max[2] - wb.min[2], ww = Math.max(wb.max[0] - wb.min[0], wb.max[1] - wb.min[1]);
+    const slim = hh >= 1.6 * ww, lying = hh < 0.8 * ww;
+    let wantBase = false;
+    // Ohne eigene Wahl entscheidet die Form: schlank → Ring im Sockel, liegend/breit → LED-Streifen innen, sonst Ring innen
+    const stripMode = userPickedType ? !!chosen.strip && !chosen.column : lying;
+    if (!userPickedType && !lying) { lightDef = LIGHTS.find((l) => l.id === 'ring')!; bulbId = lightDef.bulbs[0].id; }
+    if (slim && !(userPickedType && stripMode)) { wantBase = true; }
+    else if (stripMode) {
       // deine Wahl: LED-Streifen → innen verlegen, kein Ring
-      const len = await autoStrip(stripType, sVolt, sMode, sWidth, sSide);
-      if (len > 0) done.push(`${stripType.name}, ${sVolt} V, ${STRIP_MODES.find((x) => x.id === sMode)!.name.split(',')[0]}, ${sSide === 'belly' ? 'an der Bauchseite' : 'am Rücken'} (${fmt(len / 10)} cm), Einführschacht von unten am Po/Rock`);
-      else miss.push('Kein Weg für den LED-Streifen gefunden – bitte per Klick setzen');
+      // ohne eigene Wahl: 5 V (USB) – passt zu USB-C im Sockel
+      const av: Volt = userPickedType ? sVolt : 5, at = at0(av);
+      const len = await autoStrip(at, av, sMode, sWidth, sSide);
+      if (len > 0) done.push(`${at.name}, ${av} V, ${STRIP_MODES.find((x) => x.id === sMode)!.name.split(',')[0]}, ${sSide === 'belly' ? 'an der Bauchseite' : 'am Rücken'} (${fmt(len / 10)} cm), Einführschacht von unten am Po/Rock`);
+      else { wantBase = true; done.push('kein Weg für einen LED-Streifen (mind. 3 cm) – stattdessen LED-Ring im Sockel'); }
     } else if (await autoPlace()) {
-      done.push(`${chosen.name.replace(/ \(.*\)/, '')} im größten Innenraum`);
+      done.push(`${lightDef.name.replace(/ \(.*\)/, '')} im größten Innenraum`);
     } else {
-      miss.push(`${chosen.name.replace(/ \(.*\)/, '')} passt nicht hinein: ${msg.replace(/^Kein Platz für [^:]*: /, '').replace(/\. Figur größer.*$/, '')}`);
+      miss.push(`${lightDef.name.replace(/ \(.*\)/, '')} passt nicht hinein: ${msg.replace(/^Kein Platz für [^:]*: /, '').replace(/\. Figur größer.*$/, '')}`);
       for (const id of ['ring', 'column']) {
-        if (id === chosen.id) continue;
+        if (id === lightDef.id) continue;
         lightDef = LIGHTS.find((l) => l.id === id)!; bulbId = id === 'column' ? 'c5' : lightDef.bulbs[0].id;
         if (await autoPlace()) { done.push(`stattdessen ${lightDef.name.replace(/ \(.*\)/, '')} im größten Innenraum`); break; }
       }
       lightDef = chosen; bulbId = chosenBulb;
-      if (!lights.length) { const ft = STRIP_TYPES[0], fv: Volt = 5; const len = await autoStrip(ft, fv, 'wall', ft.width, sSide); if (len > 0) done.push(`stattdessen ${ft.name} ${fv} V innen ${sSide === 'belly' ? 'an der Bauchseite' : 'am Rücken'} (${fmt(len / 10)} cm), Einführschacht von unten`); }
+      if (!lights.length) { const ft = STRIP_TYPES[0], fv: Volt = 5; const len = await autoStrip(ft, fv, 'wall', ft.width, sSide); if (len > 0) done.push(`stattdessen ${ft.name} ${fv} V innen ${sSide === 'belly' ? 'an der Bauchseite' : 'am Rücken'} (${fmt(len / 10)} cm), Einführschacht von unten`); else wantBase = true; }
     }
+    if (wantBase) floorMode = 'plinth';
     // Elektronik in den Boden (Fuß oder Sockel): ESP32, Buchse, Touch an der Bodenwand
     esp = true; espHolder = true; espAt = null; plateOn = true;
     plate.cavity = Math.max(plate.cavity, Math.ceil(touchH + 6));
     ratioFor = null; await ensureFoot();
     const pl = plinthExpected();
-    done.push(pl ? (ratio != null && ratio < 0.12 ? 'Sockel unter der Figur (sie liegt nur mit kleinen Flächen auf)' : `Sockel unter der Figur (im Fuß nur ${fmt(room, 0)} mm² zusammenhängender Platz, nötig ca. ${FLOOR_ROOM_MIN})`) : 'Bodenplatte im Fuß der Figur');
+    if (wantBase && footPoly) {
+      // Ring so groß wie der Sockel-Hohlraum erlaubt
+      const xs = footPoly.polys.flat().map((q) => q[0]), ys = footPoly.polys.flat().map((q) => q[1]);
+      const inner = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) + 2 * plinthMargin - 2 * plate.wall - 8;
+      const rdef = LIGHTS.find((d) => d.id === 'ring')!;
+      const bulbs = [...rdef.bulbs].sort((a, b) => b.d - a.d);
+      const bulb = bulbs.find((b) => b.d <= inner) ?? bulbs[bulbs.length - 1];
+      const cx = (Math.max(...xs) + Math.min(...xs)) / 2 + plinthOff[0], cy = (Math.max(...ys) + Math.min(...ys)) / 2 + plinthOff[1];
+      lights.push({ id: nextId++, def: rdef, bulb, pos: [cx, cy, floorZ() + plate.t + plate.cavity], n: [0, 0, 1], sink: rdef.sockIn, cut: false, cable: false, base: true, dims: { sockD: Math.max(rdef.sockD, bulb.d), sockH: rdef.sockH, bulbD: bulb.d, bulbL: bulb.l, colD: 20, colH: 60 } });
+      done.unshift(`${slim ? 'Schlanke, stehende Figur → ' : ''}LED-Ring ${bulb.name} im Sockel, leuchtet von unten durch ein Lichtfenster in die Figur (lichtdurchlässiges Filament empfohlen)`);
+    }
+    done.push(pl && wantBase ? 'Sockel unter der Figur (Platz für LED-Ring, ESP32 und Buchse)' : pl ? (ratio != null && ratio < 0.12 ? 'Sockel unter der Figur (sie liegt nur mit kleinen Flächen auf)' : `Sockel unter der Figur (im Fuß nur ${fmt(room, 0)} mm² zusammenhängender Platz, nötig ca. ${FLOOR_ROOM_MIN})`) : 'Bodenplatte im Fuß der Figur');
     const v = voltOf() ?? sVolt;
     usb = true; usbType = v <= 5 ? 'usbc' : 'dc'; usbAt = usbDefault();
     done.push(`ESP32-C3 auf der Bodenplatte${pl ? ' im Sockel' : ''}`, `${usbType === 'usbc' ? 'USB-C-Buchse' : 'Hohlstecker-Buchse'} hinten am ${pl ? 'Sockel' : 'Fuß'}`);
@@ -1341,6 +1419,13 @@ export function mountLamp(root: HTMLElement) {
     return s + `<defs><marker id="ar" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#8b95a3"/></marker></defs></svg>`;
   }
 
+  q<HTMLButtonElement>('#l-glow').onclick = () => {
+    glowOn = !glowOn; q('#l-glow').textContent = glowOn ? '🌙 Licht aus' : '💡 Licht an';
+    if (glowOn && xray) { xray = false; q<HTMLInputElement>('#l-xray').checked = false; viewer.xray(false); }
+    if (glowOn && !lights.length && !strips.length) say('Licht-Vorschau: erst ein Leuchtmittel setzen oder „Automatisch bestücken“.', 'warn');
+    ghosts(); panel();
+  };
+  q<HTMLSelectElement>('#l-glowmat').onchange = (e) => { glowMat = (e.target as HTMLSelectElement).value as typeof glowMat; if (glowOn) ghosts(); };
   q<HTMLInputElement>('#l-xray').onchange = (e) => { xray = (e.target as HTMLInputElement).checked; viewer.xray(xray); };
   function guideCtx(): GuideCtx {
     const v = voltOf(), W = totalWatt();
