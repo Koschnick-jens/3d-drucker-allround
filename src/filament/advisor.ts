@@ -77,7 +77,7 @@ export function recommend(needs: Needs, printer: Printer): Recommendation[] {
     // Drucker
     if (m.needsEnclosure && !printer.enclosed) { score -= 3; warnings.push(`Braucht ein Gehäuse – der ${printer.name} ist offen.`); }
     else if (m.needsEnclosure) reasons.push(`Der ${printer.name} ist geschlossen – passt.`);
-    if (m.abrasive && !needs.hasHardenedNozzle) { score -= 3; warnings.push('Abrasiv: zerstört Edelstahl-/Messingdüsen. Erst gehärtete Düse einbauen, am besten 0,6 mm.'); }
+    if (m.abrasive && !needs.hasHardenedNozzle) { score -= 3; warnings.push('Abrasiv: zerstört Edelstahl-/Messingdüsen. Erst gehärtete Düse einbauen, 0,6 mm oder größer (0,4 mm verstopft auch gehärtet leicht).'); }
     if (m.nozzle && printer.maxNozzle && m.nozzle[0] > printer.maxNozzle) { ko = true; warnings.push(`Braucht mind. ${m.nozzle[0]} °C Düse, der ${printer.name} schafft ${printer.maxNozzle} °C.`); }
     if (m.bed && printer.maxBed && m.bed[1] > printer.maxBed) { score -= 2.5; warnings.push(`Empfohlenes Bett ${m.bed[0]}–${m.bed[1]} °C, der ${printer.name} schafft ${printer.maxBed} °C – mit Brim und vorgeheiztem Gehäuse trotzdem machbar.`); }
 

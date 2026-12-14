@@ -59,7 +59,7 @@ export function mountFilament(root: HTMLElement, goPurpose: () => void) {
       ${pr.type === 'FDM' ? `<details class="rec"><summary><b>🔩 Düsen-Ratgeber: welche Größe, welches Material?</b></summary>
         <table class="stats"><tr><th>Düse</th><th>Schichthöhe</th><th>Wofür</th><th>Hinweis</th></tr>${NOZZLE_RULES.map((n) => `<tr><td>${n.d}</td><td>${n.layer}</td><td>${n.use}</td><td class="muted">${n.note}</td></tr>`).join('')}</table>
         <ul class="why"><li>✓ Faustregel: Schichthöhe höchstens ¾ der Düse, Linienbreite 100–120 % der Düse.</li>
-        <li>✓ CF-, GF-, Glow-in-the-dark- und Metall-gefüllte Filamente sind abrasiv: gehärtete Düse und am besten 0,6 mm (0,6–1,0 mm).</li>
+        <li>✓ CF-, GF-, Glow-in-the-dark- und Metall-gefüllte Filamente sind abrasiv: gehärtete Düse ab 0,6 mm (0,6–1,0 mm). 0,4 mm verstopft durch Fasern und Pigmente auch gehärtet leicht und wird nicht empfohlen.</li>
         <li>✓ Gehärtete Düsen leiten Wärme schlechter – Temperatur 5–10 °C höher einstellen und Max. Volumenfluss leicht senken.</li>
         <li>✓ Nach dem Düsenwechsel im Slicer die passende Düse wählen und Flussdynamik/Pressure Advance neu kalibrieren.</li></ul></details>` : ''}
       <p class="muted">Produktliste aus ${SPOOLMAN_SOURCE}. Werte sind typische Herstellerangaben und schwanken je nach Marke. Preise sind Richtwerte.</p>
