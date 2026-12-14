@@ -1,6 +1,7 @@
 import type { Manifold, ManifoldToplevel } from 'manifold-3d';
 import { LIGHTS, SWITCHES, VENTS, SAFETY, STRIP_TYPES, controlPlan, partTemp, type LightDef, type Bulb, type SwitchDef, type Volt, type StripType } from './data';
-import { frame, basePlate, addPlinth, footRatio, PLATE_DEFAULT, PLATE_JOINS, joinText, type PlateOpts, type PlateJoin } from '../connect/connectors';
+import { frame, basePlate, addPlinth, footRatio, footHull, PLATE_DEFAULT, PLATE_JOINS, USB_TYPES, joinText, type PlateOpts, type PlateJoin, type UsbType } from '../connect/connectors';
+import { makeGuide, makeEsphome, wireFor, priceOf, eur, PRICE_DATE, type GuideCtx } from './guide';
 import { modelOp } from '../edit/cad';
 import { manifold, toIndexed, gcScope } from '../wasm';
 import { mergeMeshes } from '../io/parse';
@@ -28,9 +29,16 @@ export function mountLamp(root: HTMLElement) {
   let pendingA: { pos: V3; n: V3 } | null = null;
   let sw: SwitchDef = SWITCHES[1];
   let swAt: { pos: V3; n: V3 } | null = null;
-  let mode: 'light' | 'strip' | 'switch' | null = null;
+  let mode: 'light' | 'strip' | 'switch' | 'usb' | null = null;
   let esp = false, vent: 0 | 1 | 2 = 1, hollow = false, plateOn = true;
   let floorMode: 'auto' | 'figure' | 'plinth' = 'auto', usb = false, espHolder = true, plinthUsed = false, zShift = 0;
+  let usbType: UsbType = 'usbc', usbAt: { pos: V3; n: V3; rot: number } | null = null, touchW = 24, touchH = 24, xray = false;
+  /** frei platzierbare Teile außer Leuchtmitteln */
+  type PartKey = 'sw' | 'usb' | 'esp' | 'plinth';
+  let selX: PartKey | null = null;
+  let espAt: { x: number; y: number; ang: number } | null = null;
+  let plinthOff: [number, number] = [0, 0], plinthMargin = 6;
+  let footPoly: { polys: [number, number][][]; z0: number } | null = null;
   const plate: PlateOpts = { ...PLATE_DEFAULT, cavity: 25, wall: 4, join: 'snap' };
   let nextId = 1;
   let result: { model: IndexedMesh; plate: IndexedMesh | null; extra?: IndexedMesh[] } | null = null;
@@ -52,6 +60,9 @@ export function mountLamp(root: HTMLElement) {
     <div class="toolbar">
       <b>💡 Lampenbau</b><span class="muted" style="margin-left:10px">Leuchtmittel setzen, prüfen, Lampe erzeugen</span>
       <span class="spacer"></span>
+      <label class="btn" title="Figur durchsichtig, Innenteile sichtbar"><input type="checkbox" id="l-xray" style="margin-right:6px">Röntgen</label>
+      <button id="l-guide" class="btn" title="Aufbau, Stückliste, Kabelquerschnitt">📄 Anleitung</button>
+      <button id="l-yaml" class="btn" title="ESPHome-Konfiguration für den ESP32-C3">⬇ ESP-Programm</button>
       <button id="l-apply" class="btn" disabled>Für alle Module übernehmen</button>
       <button id="l-3mf" class="btn primary" disabled>3MF herunterladen</button>
     </div>
@@ -130,6 +141,18 @@ export function mountLamp(root: HTMLElement) {
     return place(body.translate([0, 0, -sw.depth]), swAt);
   }
 
+  /** Buchse: Öffnung 2 mm durch die Wand (nach außen offen) + Tasche für die Platine dahinter. ghost = nur Vorschau. */
+  function usbBody(w: ManifoldToplevel, ghost: boolean) {
+    const u = USB_TYPES.find((x) => x.id === usbType)!;
+    const r = Math.min(u.r, u.w / 2, u.h / 2);
+    const mouth = r * 2 >= Math.min(u.w, u.h) - 0.01 ? w.CrossSection.circle(u.w / 2, 48) : w.CrossSection.square([u.w - 2 * r, u.h - 2 * r], true).offset(r, 'Round', 2, 24);
+    const wall = 2, depth = 14;
+    const m = ghost
+      ? mouth.extrude(wall + 3).translate([0, 0, -wall]).add(w.Manifold.cube([u.w + 4, u.h + 4, depth], true).translate([0, 0, -wall - depth / 2]))
+      : mouth.extrude(wall + 20).translate([0, 0, -wall - 0.01]).add(w.Manifold.cube([u.w + 4, u.h + 4, depth], true).translate([0, 0, -wall - depth / 2]));
+    return place(m.rotate([0, 0, usbAt!.rot]), usbAt!);
+  }
+
   /** Modell in Lampen-Lage (ggf. gedreht, damit die gewählte Fläche unten liegt). */
   function getWork(): IndexedMesh {
     const m = store.model!.mesh;
@@ -162,10 +185,79 @@ export function mountLamp(root: HTMLElement) {
     if (!store.model) return null;
     const m = getWork();
     if (ratioFor !== m) {
-      ratioFor = m; ratio = null;
-      manifold().then(async (w) => { const gc = gcScope(w); try { const M = await base(w); if (ratioFor === m) ratio = footRatio(M); } catch { /* egal */ } gc.end(); if (ratioFor === m) panel(); });
+      ratioFor = m; ratio = null; footPoly = null;
+      manifold().then(async (w) => { const gc = gcScope(w); try { const M = await base(w); if (ratioFor === m) { ratio = footRatio(M); const f = footHull(M); footPoly = { polys: f.hull.toPolygons() as [number, number][][], z0: f.z0 }; } } catch { /* egal */ } gc.end(); if (ratioFor === m) panel(); });
     }
     return ratio;
+  }
+
+  let boxFor: IndexedMesh | null = null, boxV = { min: [0, 0, 0] as V3, max: [0, 0, 0] as V3 };
+  function wbox() {
+    const m = getWork();
+    if (boxFor !== m) {
+      boxFor = m; const p = m.positions; const mn: V3 = [Infinity, Infinity, Infinity], mx: V3 = [-Infinity, -Infinity, -Infinity];
+      for (let i = 0; i < p.length; i += 3) for (let k = 0; k < 3; k++) { const v = p[i + k]; if (v < mn[k]) mn[k] = v; if (v > mx[k]) mx[k] = v; }
+      boxV = { min: mn, max: mx };
+    }
+    return boxV;
+  }
+  const plinthExpected = () => plateOn && (floorMode === 'plinth' || (floorMode === 'auto' && ratio != null && ratio < 0.12));
+  const plinthH = () => plate.t + plate.cavity + 3;
+  /** Unterkante des Bodens (Figur oder Sockel) vor dem Erzeugen */
+  const floorZ = () => wbox().min[2] - (plinthExpected() ? plinthH() : 0);
+  const midXY = (): [number, number] => { const b = wbox(); return [(b.min[0] + b.max[0]) / 2 + (plinthExpected() ? plinthOff[0] : 0), (b.min[1] + b.max[1]) / 2 + (plinthExpected() ? plinthOff[1] : 0)]; };
+  const espP = () => espAt ?? { x: midXY()[0], y: midXY()[1], ang: [0, 90, 180, 270][plate.exit] ?? 90 };
+  /** Vorschlag für die Buchse: Wand des Boden-Hohlraums in Richtung „Kabelausgang“. */
+  function usbDefault() {
+    const b = wbox(), [cx, cy] = midXY(), u = USB_TYPES.find((x) => x.id === usbType)!;
+    const a = ((([0, 90, 180, 270][plate.exit] ?? 90) * Math.PI) / 180), d: V3 = [Math.cos(a), Math.sin(a), 0];
+    let px = cx + d[0] * (b.max[0] - b.min[0]) / 2, py = cy + d[1] * (b.max[1] - b.min[1]) / 2;
+    if (plinthExpected() && footPoly) {
+      // Außenwand des Sockels in dieser Richtung (Hülle + Rand + Versatz), auf der Linie durch die Mitte
+      const pts = footPoly.polys.flat();
+      const far = Math.max(...pts.map((q) => (q[0] - cx + plinthOff[0]) * d[0] + (q[1] - cy + plinthOff[1]) * d[1])) + plinthMargin;
+      px = cx + d[0] * far; py = cy + d[1] * far;
+    }
+    return { pos: [px, py, floorZ() + plate.t + Math.max(5, u.h / 2 + 1.5)] as V3, n: d, rot: 0 };
+  }
+  function partAt(k: PartKey): { pos: V3; n: V3 } | null {
+    if (k === 'sw') return swAt;
+    if (k === 'usb') return usbAt;
+    if (k === 'esp') { const e = espP(); return { pos: [e.x, e.y, floorZ() + plate.t + 1], n: [0, 0, 1] }; }
+    const [cx, cy] = midXY(); return { pos: [cx, cy, wbox().min[2] - plinthH() / 2], n: [0, 0, 1] };
+  }
+  function setPart(k: PartKey, pos: V3, n: V3) {
+    if (k === 'sw' && swAt) swAt = { pos, n };
+    else if (k === 'usb' && usbAt) usbAt = { ...usbAt, pos, n };
+    else if (k === 'esp') espAt = { x: pos[0], y: pos[1], ang: espP().ang };
+    else if (k === 'plinth') { const b = wbox(); plinthOff = [pos[0] - (b.min[0] + b.max[0]) / 2, pos[1] - (b.min[1] + b.max[1]) / 2]; }
+    result = null;
+  }
+  /** Richtung um X/Y kippen (Grad). */
+  function tilt(n0: V3, rotDeg: [number, number]): V3 {
+    const [ax, ay] = rotDeg.map((a) => (a * Math.PI) / 180);
+    let [x, y, z] = n0;
+    if (ax) { const c = Math.cos(ax), s2 = Math.sin(ax); [y, z] = [y * c - z * s2, y * s2 + z * c]; }
+    if (ay) { const c = Math.cos(ay), s2 = Math.sin(ay); [x, z] = [x * c + z * s2, -x * s2 + z * c]; }
+    const n = Math.hypot(x, y, z) || 1; return [x / n, y / n, z / n];
+  }
+  function nudgePart(k: PartKey, d: V3, r?: [number, number], spin = 0) {
+    if (k === 'esp') { const e = espP(); espAt = { x: e.x + d[0], y: e.y + d[1], ang: (((e.ang + spin) % 360) + 360) % 360 }; result = null; }
+    else if (k === 'plinth') { plinthOff = [plinthOff[0] + d[0], plinthOff[1] + d[1]]; result = null; }
+    else {
+      const a = partAt(k); if (!a) return;
+      setPart(k, [a.pos[0] + d[0], a.pos[1] + d[1], a.pos[2] + d[2]], r ? tilt(a.n, r) : a.n);
+      if (k === 'usb' && usbAt && spin) usbAt.rot = (usbAt.rot + spin) % 360;
+    }
+    ghosts(); syncGizmo(); panel();
+  }
+  function selectPart(k: PartKey | null) {
+    if (k === 'usb' && !usbAt) { usbAt = usbDefault(); usb = true; }
+    if (k === 'esp' && !espAt) espAt = espP();
+    selX = k; if (k) sel = null;
+    if (result) { result = null; say('Zurück zur Bearbeitung – nach dem Verschieben „Lampe erzeugen“ erneut drücken.'); showModel(); }
+    else { ghosts(); syncGizmo(); }
+    panel();
   }
 
   // ---------- Vorschau ----------
@@ -184,6 +276,11 @@ export function mountLamp(root: HTMLElement) {
       if (pendingA) st.push(toIndexed(w.Manifold.sphere(2, 16).translate(pendingA.pos)));
       const sb = switchBody(w) ?? (swAt && sw.id === 'touch' ? place(w.Manifold.cube([sw.a, sw.b, 2], true), swAt) : null);
       if (sb) sws.push(toIndexed(sb));
+      if (usb && usbAt) sws.push(toIndexed(usbBody(w, true)));
+      const parts: IndexedMesh[] = [];
+      if (esp && espHolder && plateOn) { const e = espP(), z = floorZ() + plate.t; parts.push(toIndexed(w.Manifold.cube([22.5, 18, 1.6], true).add(w.Manifold.cube([9, 3.4, 3.2], true).translate([11.25 - 3.5, 0, 2.4])).rotate([0, 0, e.ang]).translate([e.x, e.y, z + 3]))); }
+      let plinthG: IndexedMesh | null = null;
+      if (!result && plinthExpected() && footPoly) { const F = new w.CrossSection(footPoly.polys).offset(plinthMargin, 'Round', 2, 48).translate(plinthOff); plinthG = toIndexed(F.extrude(plinthH()).translate([0, 0, footPoly.z0 - plinthH()])); }
       // nach dem Erzeugen mit Sockel liegt alles um die Sockelhöhe höher
       const dz = result ? zShift : 0;
       const sh = (a: IndexedMesh[]) => dz ? a.map((m) => { const p = new Float32Array(m.positions); for (let i = 2; i < p.length; i += 3) p[i] += dz; return { positions: p, indices: m.indices }; }) : a;
@@ -191,6 +288,8 @@ export function mountLamp(root: HTMLElement) {
       if (bulbs.length) viewer.addOverlay(sh(bulbs), 0xffd84d, 0.55);
       if (st.length) viewer.addOverlay(sh(st), 0xff9f43, 0.9);
       if (sws.length) viewer.addOverlay(sh(sws), 0x3d9bff, 0.8);
+      if (parts.length) viewer.addOverlay(sh(parts), 0x2fbf71, 0.85);
+      if (plinthG) viewer.addOverlay([plinthG], 0xb98cff, 0.3);
       if (measLines) viewer.addLines(measLines, 0x2fbf71);
     } catch (e) { say((e as Error).message, 'error'); }
     gc.end();
@@ -203,6 +302,11 @@ export function mountLamp(root: HTMLElement) {
     syncGizmo();
   }
   function syncGizmo() {
+    if (selX) {
+      const flat = selX === 'esp' || selX === 'plinth';
+      viewer.gizmo(result ? null : partAt(selX), flat ? 'translate' : gmode, (pos, n) => { if (!selX) return; setPart(selX, pos, flat ? [0, 0, 1] : n); ghosts(); syncGizmo(); panel(); });
+      return;
+    }
     const l = lights.find((x) => x.id === sel);
     viewer.gizmo(l && !result ? { pos: l.pos, n: l.n } : null, gmode, (pos, n) => {
       const x = lights.find((y) => y.id === sel); if (!x) return;
@@ -212,13 +316,7 @@ export function mountLamp(root: HTMLElement) {
   }
   /** Lage eines Leuchtmittels ändern (Pfeile/Eingabe). */
   function nudge(l: Light, d: V3, rotDeg?: [number, number]) {
-    if (rotDeg) {
-      const [ax, ay] = rotDeg.map((a) => (a * Math.PI) / 180);
-      let [x, y, z] = l.n;
-      if (ax) { const c = Math.cos(ax), s2 = Math.sin(ax); [y, z] = [y * c - z * s2, y * s2 + z * c]; }
-      if (ay) { const c = Math.cos(ay), s2 = Math.sin(ay); [x, z] = [x * c + z * s2, -x * s2 + z * c]; }
-      const n = Math.hypot(x, y, z) || 1; l.n = [x / n, y / n, z / n];
-    }
+    if (rotDeg) l.n = tilt(l.n, rotDeg);
     l.pos = [l.pos[0] + d[0], l.pos[1] + d[1], l.pos[2] + d[2]];
     l.check = undefined; l.meas = undefined; measLines = null; result = null;
     ghosts(); syncGizmo(); panel();
@@ -431,8 +529,9 @@ export function mountLamp(root: HTMLElement) {
       let zFloor = M.boundingBox().min[2];
       if (plinthUsed) {
         await busy('Sockel unter der Figur …');
-        const p = addPlinth(w, M, { t: plate.t, cavity: plate.cavity });
+        const p = addPlinth(w, M, { t: plate.t, cavity: plate.cavity, margin: plinthMargin, shift: plinthOff });
         M = p.model; zFloor -= p.height;
+        if (p.uncovered > 1) notes.push(`Achtung: ${fmt(p.uncovered, 0)} mm² Auflagefläche stehen nicht auf dem Sockel – Sockel zurückschieben oder Rand vergrößern.`);
         notes.push(`Sockel unter der Figur (${Math.round(p.height)} mm hoch), weil die Figur nur kleine Auflageflächen hat – Bodenplatte und Elektronik sitzen im Sockel.`);
       }
       const cuts: Manifold[] = [];
@@ -456,14 +555,43 @@ export function mountLamp(root: HTMLElement) {
       if (cables.length) cuts.push(w.Manifold.union(cables).intersect(above));
       for (const s of strips) cuts.push(stripGroove(w, s));
       const sb = switchBody(w); if (sb) cuts.push(sb);
+      // Touch-Sensor TTP223: Tasche von innen (1,2 mm Haut bleibt) + Klick-Rahmen mit Rastnasen
+      let touchFrame: Manifold | null = null;
+      if (sw.id === 'touch' && swAt) {
+        const skin = 1.2, pcb = 1.6, W2 = touchW + 0.4, H2 = touchH + 0.4, fr = 1.4, fh = pcb + 1.3;
+        cuts.push(place(w.Manifold.cube([W2, H2, 40], true).translate([0, 0, -skin - 20]), swAt));
+        const ring = w.Manifold.cube([W2 + 2 * fr, H2 + 2 * fr, fh], true).subtract(w.Manifold.cube([W2, H2, fh + 2], true));
+        const lip = (sx: number) => w.Manifold.cube([0.7, H2 * 0.5, 0.8], true).translate([sx * (W2 / 2 - 0.35 + 0.01), 0, -fh / 2 + 0.4]);
+        touchFrame = place(ring.add(lip(1)).add(lip(-1)).translate([0, 0, -skin - fh / 2]), swAt);
+        if (!hollow) notes.push('Touch-Halterung: Figur „aushöhlen“, sonst kommt man von innen nicht an die Tasche.');
+      }
       if (cuts.length) M = M.subtract(w.Manifold.union(cuts));
+      if (touchFrame) M = M.add(touchFrame);
       let plateM: Manifold | null = null, pw = '';
       if (plateOn) {
         await busy('Bodenplatte …');
         const vv = voltOf();
-        const r = basePlate(w, M, { ...plate, usb: usb && (vv === 5 || vv === 3 || vv == null), esp: esp && espHolder });
+        const usbOk = usb && (usbType === 'dc' || vv == null || vv <= 5);
+        const opts: PlateOpts = { ...plate, usb: usbOk && !usbAt, usbType, noExit: usbOk && !!usbAt, esp: esp && espHolder, espPos: espAt ?? undefined };
+        let r;
+        try { r = basePlate(w, M, opts); }
+        catch (e) {
+          if (plinthUsed) throw new Error(`Bodenplatte nicht möglich: ${(e as Error).message}`);
+          if (floorMode === 'figure') throw new Error(`Bodenplatte in der Figur nicht möglich: ${(e as Error).message} Tipp: „Boden: Sockel unter der Figur“ wählen oder per Rechtsklick eine andere Fläche als Boden.`);
+          // automatisch: dann eben mit Sockel
+          const p = addPlinth(w, M, { t: plate.t, cavity: plate.cavity, margin: plinthMargin, shift: plinthOff });
+          M = p.model; plinthUsed = true;
+          notes.push(`In der Figur war kein Platz für die Platte (${(e as Error).message.replace(/ –.*$/, '')}) – deshalb Sockel unter der Figur (${Math.round(p.height)} mm).`);
+          r = basePlate(w, M, opts);
+        }
         M = r.model; plateM = r.plate; pw = r.warn ?? '';
-      }
+        if (usbOk && usbAt) {
+          const uc = usbBody(w, false);
+          M = M.subtract(uc); if (plateM) plateM = plateM.subtract(uc);
+          const top = zFloor + plate.t + plate.cavity;
+          if (usbAt.pos[2] > top + 2 && !hollow) notes.push('Die Buchse sitzt über dem Hohlraum – Figur aushöhlen oder einen Kabelweg zur Elektronik vorsehen.');
+        }
+      } else if (usb && usbAt) { const uc = usbBody(w, false); M = M.subtract(uc); }
       if (!lights.length && !strips.length) notes.push('Noch kein Leuchtmittel gesetzt – nur Figur und Bodenplatte erzeugt.');
       if (notes.length) pw = [pw, ...notes].filter(Boolean).join(' ');
       if (M.status() !== 'NoError' || M.isEmpty()) throw new Error('Ergebnis ist ungültig.');
@@ -486,12 +614,13 @@ export function mountLamp(root: HTMLElement) {
     const dims = { sockD: lightDef.sockD, sockH: lightDef.sockH, bulbD: bulb.d, bulbL: bulb.l, colD: 20, colH: 60 };
     const nn: V3 = upright || lightDef.column ? [0, 0, 1] : n;
     const l: Light = { id: nextId++, def: lightDef, bulb, pos, n: nn, sink: lightDef.sockIn, cut: true, cable: true, dims };
-    lights.push(l); sel = l.id; mode = null;
+    lights.push(l); sel = l.id; selX = null; mode = null;
     say(`${lightDef.name} gesetzt${upright ? ' (senkrecht)' : ''}. Mit dem Griff im Bild oder den Pfeilen unten verschieben/drehen. „Messen“ zeigt den Platz.`);
     result = null; measLines = null;
   }
-  viewer.onContext((pos, n, x, y) => {
+  viewer.onContext((pos0, n, x, y) => {
     if (!store.model) return;
+    const pos: V3 = result && zShift ? [pos0[0], pos0[1], pos0[2] - zShift] : pos0;
     const m = q('#l-ctx');
     m.style.left = `${x}px`; m.style.top = `${y}px`; m.hidden = false;
     m.innerHTML = `<button data-c="light">💡 ${esc(lightDef.name)} hier setzen</button><button data-c="floor">⬇️ Diese Fläche als Boden (Bodenplatte hier)</button>${orient ? '<button data-c="unfloor">↺ Ursprüngliche Lage</button>' : ''}<button data-c="x">Abbrechen</button>`;
@@ -500,15 +629,16 @@ export function mountLamp(root: HTMLElement) {
       if (b.dataset.c === 'light') { addLight(pos, n); showModel(); panel(); }
       else if (b.dataset.c === 'floor' || b.dataset.c === 'unfloor') {
         orient = b.dataset.c === 'floor' ? rot3(n, [0, 0, -1], orient) : null;
-        work = null; lights = []; strips = []; swAt = null; result = null; sel = null; measLines = null; plateOn = true;
+        work = null; lights = []; strips = []; swAt = null; usbAt = null; espAt = null; selX = null; plinthOff = [0, 0]; result = null; sel = null; measLines = null; plateOn = true;
         say(b.dataset.c === 'floor' ? 'Figur gedreht: die gewählte Fläche liegt jetzt unten, dort kommt die Bodenplatte hin. Leuchtmittel bitte neu setzen.' : 'Ursprüngliche Lage wiederhergestellt.');
         showModel(true); panel();
       }
     }));
   });
   root.addEventListener('pointerdown', (e) => { const m = q('#l-ctx'); if (!m.hidden && !m.contains(e.target as Node)) m.hidden = true; });
-  viewer.onPick((pos, n) => {
+  viewer.onPick((pos0, n) => {
     if (!store.model || !mode) return;
+    const pos: V3 = result && zShift ? [pos0[0], pos0[1], pos0[2] - zShift] : pos0;
     if (mode === 'light') {
       addLight(pos, n);
     } else if (mode === 'strip') {
@@ -527,7 +657,8 @@ export function mountLamp(root: HTMLElement) {
         if (stripLen(seg) < 10) hint += ' Abschnitt sehr kurz (< 10 mm).';
         say(`Abschnitt gesetzt (${fmt(stripLen(seg), 0)} mm). Nächsten Punkt anklicken oder „Fertig“.${hint}`, hint ? 'warn' : 'ok');
       }
-    } else if (mode === 'switch') { swAt = { pos, n }; mode = null; say(`${sw.name} gesetzt.`); }
+    } else if (mode === 'switch') { swAt = { pos, n }; mode = null; selX = 'sw'; sel = null; say(`${sw.name} gesetzt – mit Griff oder Pfeilen genau ausrichten.`); }
+    else if (mode === 'usb') { usbAt = { pos, n, rot: 0 }; usb = true; mode = null; selX = 'usb'; sel = null; say('Buchse gesetzt: die Öffnung geht hier 2 mm durch die Wand, dahinter eine Tasche für die Buchsen-Platine. Mit Griff oder Pfeilen genau ausrichten.'); }
     result = null;
     showModel(); panel();
   });
@@ -588,14 +719,18 @@ export function mountLamp(root: HTMLElement) {
       <h4>3 · Schalter</h4>
       <label class="inline"><b>Schalter</b><select id="l-sw">${SWITCHES.map((s) => `<option value="${s.id}" ${s.id === sw.id ? 'selected' : ''}>${s.name}${s.v230 ? '' : ' (nur Niedervolt)'}</option>`).join('')}</select></label>
       <p class="muted">${esc(sw.tip)}</p>
+      ${sw.id === 'touch' ? `<label class="inline"><b>Sensor-Platine</b><input type="number" id="l-tw" value="${touchW}" min="8" max="60" step="0.5" style="width:60px"> × <input type="number" id="l-th" value="${touchH}" min="8" max="60" step="0.5" style="width:60px"><span class="muted">mm</span></label>
+        <p class="muted">Klick-Halterung: Tasche von innen bis 1,2 mm unter die Oberfläche, Rahmen mit zwei Rastnasen hält die Platine (1,6 mm). Sensorfläche zur Wand. Maße deiner Platine nachmessen (TTP223-Module gibt es von ca. 15 × 11 bis 24 × 24 mm).</p>` : ''}
       ${sw230bad ? `<div class="issue error">Dieser Schalter ist nicht für 230 V zugelassen. Für Netzspannung Schnurschalter oder zugelassenen Wippschalter nehmen${esp ? ' – oder ihn als Taster am Niedervolt-Eingang eines passenden Moduls nutzen' : ''}.</div>` : ''}
-      ${sw.shape !== 'none' ? `<button class="btn ${mode === 'switch' ? 'primary' : ''}" id="l-swplace">${mode === 'switch' ? '👉 Stelle anklicken …' : swAt ? 'Position ändern (klicken)' : 'Position wählen: auf die Figur klicken'}</button>` : ''}
+      ${sw.shape !== 'none' ? `<button class="btn ${mode === 'switch' ? 'primary' : ''}" id="l-swplace">${mode === 'switch' ? '👉 Stelle anklicken …' : swAt ? 'Neu setzen (klicken)' : 'Position wählen: auf die Figur klicken'}</button>` : ''}
+      ${swAt && sw.shape !== 'none' ? pbtn('sw', `${sw.id === 'touch' ? 'Touch-Sensor' : 'Schalter'} verschieben, drehen …`) : ''}
 
       <h4>4 · Steuerung</h4>
       <label class="inline"><b>ESP32 zwischenschalten</b><input type="checkbox" id="l-esp" ${esp ? 'checked' : ''}><span class="muted">für App, Home Assistant, WLED-Effekte, Zeitpläne</span></label>
       ${plan ? `<div class="issue ok"><b>${esc(plan.title)}</b> · Leistung ca. ${fmt(totalWatt(), 1)} W</div>
         ${diagram(plan.diagram)}
-        <table class="stats">${plan.parts.map((p) => `<tr><td>${esc(p.name)}</td><td class="muted">${p.dims[0] ? p.dims.join(' × ') + ' mm' : p.note ?? ''}</td></tr>`).join('')}</table>
+        <table class="stats">${plan.parts.map((p) => { const pr = priceOf(p.name); return `<tr><td>${esc(p.name)}</td><td class="muted">${p.dims[0] ? p.dims.join(' × ') + ' mm' : p.note ?? ''}</td><td>${pr ? `${eur(pr.lo, pr.hi)}<br>${pr.links.map((l) => `<a href="${l.url}" target="_blank" rel="noopener">${l.label}</a>`).join(' · ')}` : ''}</td></tr>`; }).join('')}</table>
+        <p class="muted">Richtpreise, Stand ${PRICE_DATE}, nicht live abgefragt. Vollständige Stückliste mit Preisen und Links: „📄 Anleitung“ oben.</p>
         <ol class="muted" style="margin:4px 0 6px 18px;padding:0">${plan.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
         ${plan.cautions.map((c) => `<div class="issue warn">⚠ ${esc(c)}</div>`).join('')}
         ${(() => { const hmax = Math.max(0, ...plan.parts.filter((p) => p.dims[0]).map((p) => Math.min(...p.dims))); return hmax && plateOn && hmax + 3 > plate.cavity ? `<div class="issue warn">Hohlraum im Fuß (${plate.cavity} mm) ist für die Bauteile knapp – Hohlraum-Höhe auf mind. ${Math.ceil(hmax + 3)} mm stellen.</div>` : ''; })()}` : '<p class="muted">Erst ein Leuchtmittel setzen – die Spannung ergibt sich daraus.</p>'}
@@ -605,8 +740,13 @@ export function mountLamp(root: HTMLElement) {
       <label class="inline"><b>Bodenplatte</b><input type="checkbox" id="l-plate" ${plateOn ? 'checked' : ''}></label>
       ${plateOn ? `<label class="inline"><b>Boden</b><select id="l-floor"><option value="auto" ${floorMode === 'auto' ? 'selected' : ''}>automatisch</option><option value="figure" ${floorMode === 'figure' ? 'selected' : ''}>in der Figur (Standfläche)</option><option value="plinth" ${floorMode === 'plinth' ? 'selected' : ''}>Sockel unter der Figur</option></select></label>
         <p class="muted">${(() => { const r = ratioCache(); return r == null ? '' : r < 0.12 ? `Standfläche nur ${fmt(r * 100)} % der Grundfläche (z. B. liegende Figur) – automatisch kommt ein Sockel darunter, Platte und Elektronik sitzen im Sockel.` : `Standfläche ${fmt(r * 100)} % der Grundfläche – die Platte kommt in die Figur.`; })()} Andere Seite als Boden: Rechtsklick auf die Figur.</p>
+        ${plinthExpected() ? pbtn('plinth', 'Sockel verschieben, Rand ändern …') : ''}
         <label class="inline"><b>ESP32-C3-Halter</b><input type="checkbox" id="l-esph" ${espHolder ? 'checked' : ''} ${esp ? '' : 'disabled'}><span class="muted">${esp ? 'Schienen für ESP32-C3 SuperMini (22,5 × 18 mm) auf der Platte' : 'erst oben „ESP32 zwischenschalten“ wählen'}</span></label>
-        <label class="inline"><b>USB-C-Buchse</b><input type="checkbox" id="l-usb" ${usb ? 'checked' : ''} ${v != null && v > 5 ? 'disabled' : ''}><span class="muted">${v != null && v > 5 ? `nur für 5-V-Lampen (hier ${v} V)` : 'Einbau-Modul USB-C (Buchse) statt Kabelschlitz, Öffnung 9,4 × 3,6 mm auf der Kabelausgangs-Seite'}</span></label>` : ''}
+        ${esp && espHolder ? pbtn('esp', 'ESP32 verschieben / drehen …') : ''}
+        <label class="inline"><b>Buchse</b><input type="checkbox" id="l-usb" ${usb ? 'checked' : ''}><select id="l-usbt">${USB_TYPES.map((u) => `<option value="${u.id}" ${u.id === usbType ? 'selected' : ''}>${u.name}</option>`).join('')}</select></label>
+        <p class="muted">${esc(USB_TYPES.find((u) => u.id === usbType)!.tip)} Öffnung ${fmt(USB_TYPES.find((u) => u.id === usbType)!.w, 1)} × ${fmt(USB_TYPES.find((u) => u.id === usbType)!.h, 1)} mm.${v != null && v > 5 && usbType !== 'dc' ? ` ⚠ USB liefert nur 5 V – deine Lampe braucht ${v} V: Hohlstecker wählen.` : ''}</p>
+        <button class="btn ${mode === 'usb' ? 'primary' : ''}" id="l-usbplace">${mode === 'usb' ? '👉 Seite anklicken (z. B. zwischen die Beine) …' : usbAt ? 'Buchse neu setzen (klicken)' : 'Stelle der Buchse wählen (klicken)'}</button>
+        ${usb ? pbtn('usb', usbAt ? 'Buchse verschieben, drehen …' : 'Buchse frei platzieren (Vorschlag setzen, dann verschieben) …') : ''}` : ''}
       ${plateOn ? `<label class="inline"><b>Verbindung</b><select id="l-join">${PLATE_JOINS.map((j) => `<option value="${j.id}" ${j.id === plate.join ? 'selected' : ''}>${j.icon} ${j.name}</option>`).join('')}</select></label>
         <p class="muted">${joinText(PLATE_JOINS.find((j) => j.id === plate.join)!)} Einzeln zum Ausprobieren: <a href="#generator">Generatoren</a> → „Bodenverbindung“.</p>
         <label class="inline"><b>Hohlraum-Höhe</b><input type="number" id="l-cav" min="8" max="80" step="1" value="${plate.cavity}"><span class="muted">mm</span></label>
@@ -631,7 +771,21 @@ export function mountLamp(root: HTMLElement) {
     const si = root.querySelector<HTMLSelectElement>('#l-sin'); if (si) si.onchange = () => { sInner = si.value === '1'; };
     const au = root.querySelector<HTMLButtonElement>('#l-auto'); if (au) au.onclick = () => autoPlace();
     const up = root.querySelector<HTMLSelectElement>('#l-up'); if (up) up.onchange = () => (upright = up.value === '1');
-    P.querySelectorAll<HTMLButtonElement>('[data-sel]').forEach((b) => (b.onclick = () => { sel = +b.dataset.sel!; syncGizmo(); panel(); }));
+    P.querySelectorAll<HTMLButtonElement>('[data-sel]').forEach((b) => (b.onclick = () => { sel = +b.dataset.sel!; selX = null; if (result) { result = null; showModel(); } else syncGizmo(); panel(); }));
+    P.querySelectorAll<HTMLButtonElement>('[data-psel]').forEach((b) => (b.onclick = () => selectPart(b.dataset.psel as PartKey)));
+    if (selX && P.querySelector('#p-close')) {
+      const k = selX, E = (id: string) => root.querySelector<HTMLElement>(id);
+      E('#p-close')!.onclick = () => { selX = null; syncGizmo(); panel(); };
+      const gm = E('#p-gm'); if (gm) gm.onclick = () => { gmode = gmode === 'translate' ? 'rotate' : 'translate'; syncGizmo(); panel(); };
+      E('#p-step')!.onclick = () => { step = step === 1 ? 5 : 1; panel(); };
+      P.querySelectorAll<HTMLButtonElement>('[data-pmv]').forEach((b) => (b.onclick = () => { const d: V3 = [0, 0, 0]; d['xyz'.indexOf(b.dataset.pmv![0])] = (b.dataset.pmv![1] === '+' ? 1 : -1) * step; nudgePart(k, d); }));
+      P.querySelectorAll<HTMLButtonElement>('[data-prot]').forEach((b) => (b.onclick = () => { const sg = b.dataset.prot![1] === '+' ? 5 : -5; nudgePart(k, [0, 0, 0], b.dataset.prot![0] === 'x' ? [sg, 0] : [0, sg]); }));
+      P.querySelectorAll<HTMLButtonElement>('[data-spin]').forEach((b) => (b.onclick = () => nudgePart(k, [0, 0, 0], undefined, +b.dataset.spin!)));
+      P.querySelectorAll<HTMLInputElement>('[data-ppos]').forEach((x) => (x.onchange = () => { const a = partAt(k)!; const i = +x.dataset.ppos!; const d: V3 = [0, 0, 0]; d[i] = +x.value - a.pos[i]; nudgePart(k, d); }));
+      const pm = E('#p-margin') as HTMLInputElement | null; if (pm) pm.onchange = () => { plinthMargin = Math.max(0, +pm.value); result = null; ghosts(); };
+      const pr = E('#p-reset'); if (pr) pr.onclick = () => { plinthOff = [0, 0]; result = null; ghosts(); syncGizmo(); panel(); };
+      const pn = E('#p-norm'); if (pn) pn.onclick = () => { const a = partAt(k); if (a) { const h = Math.hypot(a.n[0], a.n[1]) || 1; setPart(k, a.pos, [a.n[0] / h, a.n[1] / h, 0]); ghosts(); syncGizmo(); panel(); } };
+    }
     const cur = lights.find((l) => l.id === sel);
     if (cur) {
       const E = (id: string) => root.querySelector<HTMLElement>(id);
@@ -665,6 +819,39 @@ export function mountLamp(root: HTMLElement) {
     const fl = root.querySelector<HTMLSelectElement>('#l-floor'); if (fl) fl.onchange = () => { floorMode = fl.value as typeof floorMode; result = null; panel(); };
     const eh = root.querySelector<HTMLInputElement>('#l-esph'); if (eh) eh.onchange = () => { espHolder = eh.checked; result = null; };
     const ub = root.querySelector<HTMLInputElement>('#l-usb'); if (ub) ub.onchange = () => { usb = ub.checked; result = null; };
+    const ut = root.querySelector<HTMLSelectElement>('#l-usbt'); if (ut) ut.onchange = () => { usbType = ut.value as UsbType; usb = true; result = null; panel(); };
+    const upl = root.querySelector<HTMLButtonElement>('#l-usbplace'); if (upl) upl.onclick = () => { mode = 'usb'; say('Auf die Stelle klicken, auf deren Seite die Buchse sitzen soll – sie kommt in die Wand des Boden-Hohlraums.'); panel(); };
+    const tw = root.querySelector<HTMLInputElement>('#l-tw'); if (tw) tw.onchange = () => { touchW = Math.max(8, +tw.value); result = null; };
+    const th = root.querySelector<HTMLInputElement>('#l-th'); if (th) th.onchange = () => { touchH = Math.max(8, +th.value); result = null; };
+  }
+
+  /** Knopf zum Auswählen eines Teils bzw. – wenn ausgewählt – sein Bearbeiten-Block. */
+  function pbtn(k: PartKey, label: string) {
+    return selX === k ? partBlock(k) : `<button class="linkbtn" data-psel="${k}">✋ ${label}</button>`;
+  }
+  function partBlock(k: PartKey) {
+    const a = partAt(k); if (!a) return '';
+    const flat = k === 'esp' || k === 'plinth';
+    const title = { sw: sw.id === 'touch' ? 'Touch-Sensor' : 'Schalter', usb: `Buchse ${USB_TYPES.find((u) => u.id === usbType)!.name}`, esp: 'ESP32-C3-Halter', plinth: 'Sockel' }[k];
+    const hint = {
+      sw: 'Griff im Bild ziehen oder Pfeile nutzen. „Kippen“ richtet ihn zur Fläche aus.',
+      usb: 'Der Punkt ist die Außenseite der Buchse: Öffnung 2 mm durch die Wand, dahinter Tasche für die Platine (14 mm tief). Mit „Z −“ tiefer, mit „waagerecht“ gerade zur Seite.',
+      esp: 'Halteschienen auf der Bodenplatte. Passt er an der Stelle nicht, warnt die Lampe beim Erzeugen.',
+      plinth: 'Sockel in X/Y verschieben und den Rand um die Auflagepunkte einstellen. Er muss die Auflagepunkte der Figur abdecken.',
+    }[k];
+    return `<div class="lampedit">
+      <div class="btnrow"><b>${esc(title)}</b>
+        ${flat ? '' : `<button class="btn" id="p-gm">${gmode === 'translate' ? '✥ Griff: Verschieben' : '⟳ Griff: Drehen'}</button>`}
+        <button class="btn" id="p-step">Schritt ${step} mm</button>
+        <button class="btn" id="p-close">Fertig</button></div>
+      <div class="btnrow">${(flat ? ['x', 'y'] : ['x', 'y', 'z']).map((x) => `<button class="btn" data-pmv="${x}-">${x.toUpperCase()} −</button><button class="btn" data-pmv="${x}+">${x.toUpperCase()} +</button>`).join('')}</div>
+      ${flat ? '' : `<div class="btnrow"><button class="btn" data-prot="x-">kippen ↑ −5°</button><button class="btn" data-prot="x+">kippen ↓ +5°</button><button class="btn" data-prot="y-">kippen ← −5°</button><button class="btn" data-prot="y+">kippen → +5°</button>${k === 'usb' ? '<button class="btn" id="p-norm">waagerecht</button>' : ''}</div>`}
+      ${k === 'esp' ? `<div class="btnrow"><button class="btn" data-spin="-15">⟲ 15°</button><button class="btn" data-spin="15">⟳ 15°</button><button class="btn" data-spin="90">90° drehen</button><span class="muted">${fmt(espP().ang, 0)}°</span></div>` : ''}
+      ${k === 'usb' ? '<div class="btnrow"><button class="btn" data-spin="90">Buchse 90° drehen (quer ↔ hochkant)</button></div>' : ''}
+      ${k === 'plinth' ? `<div class="btnrow"><label class="muted">Rand <input type="number" id="p-margin" value="${plinthMargin}" min="0" max="60" step="1" style="width:60px"> mm</label><button class="btn" id="p-reset">mittig</button></div>` : ''}
+      <div>${(flat ? [0, 1] : [0, 1, 2]).map((i) => `<label class="muted">${'XYZ'[i]} <input type="number" data-ppos="${i}" value="${Math.round(a.pos[i] * 10) / 10}" step="0.5" style="width:70px"></label>`).join(' ')}</div>
+      <p class="muted">${hint}</p>
+    </div>`;
   }
 
   /** Bearbeiten-Block für das ausgewählte Leuchtmittel. */
@@ -709,6 +896,38 @@ export function mountLamp(root: HTMLElement) {
     return s + `<defs><marker id="ar" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#8b95a3"/></marker></defs></svg>`;
   }
 
+  q<HTMLInputElement>('#l-xray').onchange = (e) => { xray = (e.target as HTMLInputElement).checked; viewer.xray(xray); };
+  function guideCtx(): GuideCtx {
+    const v = voltOf(), W = totalWatt();
+    const plan = v ? controlPlan(v, esp, sw, W, ledCount(), channels()) : null;
+    const I = v ? W / v : 0;
+    const parts: GuideCtx['parts'] = [];
+    for (const l of lights) { if (l.def.column) parts.push({ name: `LED-Streifen für Lichtsäule: ${l.bulb.name}`, note: `ca. ${fmt(colLen(l) / 10)} cm`, meters: colLen(l) / 1000 }); else { if (l.def.sockD > 0 && (/^(Netzspannung|Röhren)/.test(l.def.group) || /G4|GU5|GY6|G9/.test(l.def.name))) parts.push({ name: `Fassung ${l.def.name}`, note: `Ø ${l.dims.sockD} × ${l.dims.sockH} mm` }); parts.push({ name: `${l.def.name} – ${l.bulb.name}`, note: l.bulb.halogen ? '⚠ kein Halogen – LED verwenden' : `${l.bulb.watt} W` }); } }
+    { const byType = new Map<string, { x: Strip; mm: number }>(); for (const x of strips) { const k = `${x.type.id}/${x.volt}`; const e = byType.get(k); if (e) e.mm += stripLen(x); else byType.set(k, { x, mm: stripLen(x) }); }
+      for (const { x, mm } of byType.values()) parts.push({ name: `LED-Streifen ${x.type.name}, ${x.volt} V`, note: `${fmt(mm / 10)} cm, ${x.type.pins}`, meters: mm / 1000 }); }
+    if (sw.shape !== 'none' || sw.id === 'cord') parts.push({ name: sw.name, note: sw.id === 'touch' ? `Platine ${touchW} × ${touchH} mm, Ausgang an GPIO 4` : '' });
+    if (plan) for (const p of plan.parts) parts.push({ name: p.name, note: p.note ?? '' });
+    if (v && v !== 230) parts.push({ name: 'Sicherung (Feinsicherung mit Kabelhalter oder Polyfuse)', note: 'hinter der Buchse' });
+    if (usb) parts.push({ name: `Einbaubuchse ${USB_TYPES.find((u) => u.id === usbType)!.name}`, note: 'mit Heißkleber fixieren' });
+    if (plate.join === 'screw') parts.push({ name: 'Gewindeeinsatz M3 + Senkkopfschraube M3 × 8', qty: plate.hooks });
+    if (plate.join === 'magnet') parts.push({ name: 'Magnet 6 × 2 mm', qty: plate.hooks * 2 });
+    parts.push({ name: `Litze ${wireFor(I, v).text.split(',')[0]}`, note: 'Versorgung' }, { name: 'Schrumpfschlauch, Kabelbinder', note: '' });
+    return {
+      title: `${(store.model?.name ?? 'Lampe').replace(/\.[^.]+$/, '')} Lampe`, volt: v, watt: W,
+      lights: lights.map((l) => ({ name: l.def.name, bulb: l.bulb.name, volt: lvolt(l), watt: lwatt(l) })),
+      strips: [...strips.map((x) => ({ name: x.type.name, volt: x.volt, lenMm: stripLen(x), leds: x.type.addr ? Math.round((stripLen(x) * x.type.ledsPerM) / 1000) : 0, addr: x.type.addr, channels: x.type.channels, rgbw: /rgbw|sk6812/i.test(x.type.id), chip: x.type.id === 'sk6812' ? 'SK6812 RGBW' : x.type.id === 'ws2815' ? 'WS2815' : 'WS2812B' })),
+        ...lights.filter((l) => l.def.column).map((l) => ({ name: `Lichtsäule ${l.bulb.name}`, volt: lvolt(l), lenMm: colLen(l), leds: lvolt(l) === 5 ? Math.round(colLen(l) * 0.06) : 0, addr: lvolt(l) === 5, channels: 1, rgbw: false, chip: 'WS2812B' })),
+        ...lights.filter((l) => l.def.id === 'ring').map((l) => ({ name: l.bulb.name, volt: 5, lenMm: 0, leds: +(l.bulb.id.slice(1)), addr: true, channels: 0, rgbw: false, chip: 'WS2812B' }))],
+      switchName: sw.shape === 'none' && sw.id !== 'cord' ? null : sw.name, touch: sw.id === 'touch' && !!swAt,
+      esp, usb: usb ? USB_TYPES.find((u) => u.id === usbType)!.name : null, join: PLATE_JOINS.find((j) => j.id === plate.join)!.name,
+      material: (MATERIALS.find((m) => m.id === store.materialId) ?? heat().rec)?.name ?? '–', plinth: plinthUsed,
+      parts, steps: plan?.steps ?? [], cautions: plan?.cautions ?? [],
+    };
+  }
+  const nameBase = () => (store.model?.name ?? 'lampe').replace(/\.[^.]+$/, '').replace(/[^\w-]+/g, '_');
+  q('#l-guide').onclick = () => { if (!store.model) return; download(new TextEncoder().encode(makeGuide(guideCtx())), `${nameBase()}-bauanleitung.md`, 'text/markdown'); };
+  q('#l-yaml').onclick = () => { if (!store.model) return; if (!esp) { say('Für das ESP-Programm erst unter 4 · Steuerung „ESP32 zwischenschalten“ wählen.', 'warn'); panel(); return; } download(new TextEncoder().encode(makeEsphome(guideCtx())), `${nameBase()}-esphome.yaml`, 'text/yaml'); };
+
   q('#l-apply').onclick = () => {
     if (!result || !store.model) return;
     const mesh = mergeMeshes([result.model, ...(result.plate ? [result.plate] : []), ...(result.extra ?? [])]);
@@ -728,7 +947,7 @@ export function mountLamp(root: HTMLElement) {
     refresh() {
       viewer.setPlate(store.printer.type === 'FDM' ? store.printer.volume : [256, 256, 256]);
       const m = store.model;
-      if (m && m.mesh !== lastModel && m.mesh !== srcMesh) { lastModel = m.mesh; lights = []; strips = []; swAt = null; result = null; msg = ''; scaleHint = ''; orient = null; work = null; sel = null; measLines = null; showModel(true); }
+      if (m && m.mesh !== lastModel && m.mesh !== srcMesh) { lastModel = m.mesh; lights = []; strips = []; swAt = null; usbAt = null; espAt = null; selX = null; plinthOff = [0, 0]; result = null; msg = ''; scaleHint = ''; orient = null; work = null; sel = null; measLines = null; showModel(true); }
       else if (m) showModel();
       panel();
     },

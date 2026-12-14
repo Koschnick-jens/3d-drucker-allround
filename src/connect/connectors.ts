@@ -275,7 +275,21 @@ export function splitWithPins(w: ManifoldToplevel, model: Manifold, o: SplitOpts
 export type PlateJoin = 'snap' | 'dsnap' | 'bead' | 'bayonet' | 'ball' | 'lip' | 'slide' | 'pin' | 'magnet' | 'screw';
 export interface PlateOpts { t: number; cavity: number; wall: number; hooks: number; L: number; y: number; beta: number; cableD: number; exit: number; c: number; join?: PlateJoin;
   /** ESP32-C3-SuperMini-Halter auf der Platte, USB-C-Buchse statt Kabelschlitz */
-  esp?: boolean; usb?: boolean }
+  esp?: boolean; usb?: boolean;
+  /** ESP-Halter frei: Mitte x/y und Drehung (Grad); noExit: kein Kabelschlitz (Buchse sitzt woanders) */
+  espPos?: { x: number; y: number; ang: number }; noExit?: boolean;
+  /** Buchsentyp und Richtung (Grad, überschreibt exit) */
+  usbType?: UsbType; exitAng?: number }
+export type UsbType = 'usbc' | 'micro' | 'usba' | 'usbb' | 'dc';
+/** Einbaubuchsen: Öffnung b × h (mm), Eckradius. Maße typischer Einbau-Module – vor dem Druck nachmessen. */
+export const USB_TYPES: { id: UsbType; name: string; w: number; h: number; r: number; tip: string }[] = [
+  { id: 'usbc', name: 'USB-C (Buchse)', w: 9.4, h: 3.6, r: 1.8, tip: 'Modern, verdrehsicher. Für reine Versorgung reicht ein 2-Pin-Modul (VBUS/GND, bis 3 A je nach Netzteil); einfache Netzteile liefern 5 V nur mit 5,1-kΩ-Widerständen an CC – fertige Module haben sie.' },
+  { id: 'micro', name: 'Micro-USB (Buchse)', w: 8.2, h: 3.4, r: 0.8, tip: 'Alt, aber Kabel liegen überall herum. Max. ca. 1,8 A.' },
+  { id: 'usba', name: 'USB-A (Buchse)', w: 13.6, h: 6.2, r: 0.5, tip: 'Groß und robust, z. B. wenn ein USB-A-Kabel fest an der Lampe bleibt. Max. ca. 2,4 A bei Netzteilen.' },
+  { id: 'usbb', name: 'USB-B (Buchse)', w: 12.4, h: 11.4, r: 0.8, tip: 'Sehr robust (Drucker-Stecker), rastet fest ein.' },
+  { id: 'dc', name: 'Hohlstecker 5,5 × 2,1 (Einbaubuchse)', w: 8.2, h: 8.2, r: 4.1, tip: 'Für Steckernetzteile 5–24 V. Einbaubuchse mit Mutter, Bohrung Ø 8 mm.' },
+];
+
 export interface JoinInfo { id: PlateJoin; name: string; icon: string; tip: string; hold: string; open: string; print: string; minWall: number; round?: boolean }
 /** 10 Verbindungsarten Figur ↔ Bodenplatte mit ihren Besonderheiten. */
 export const PLATE_JOINS: JoinInfo[] = [
@@ -438,15 +452,16 @@ export function basePlate(w: ManifoldToplevel, M: Manifold, o: PlateOpts): Plate
   // Kabelausgang: Schlitz vom Hohlraum nach außen (0 = rechts, 1 = hinten, 2 = links, 3 = vorne)
   const cb = C.bounds(), mx = (cb.min[0] + cb.max[0]) / 2, my = (cb.min[1] + cb.max[1]) / 2;
   const far = Math.max(bb.max[0] - bb.min[0], bb.max[1] - bb.min[1]) * 2;
-  const ang = [0, 90, 180, 270][o.exit] ?? 90;
+  const ang = o.exitAng ?? [0, 90, 180, 270][o.exit] ?? 90;
   if (o.usb) {
-    // USB-C-Einbaubuchse: Öffnung 9,4 × 3,6 mm (abgerundet) + Senkung außen, Mitte 5 mm über der Platte
-    const zc = z0 + o.t + 5;
-    const mouth = w.CrossSection.square([9.4 - 3.6, 0.01], true).offset(1.8, 'Round', 2, 24);
+    // Einbaubuchse: Öffnung je Typ, Mitte über der Platte
+    const U = USB_TYPES.find((u) => u.id === (o.usbType ?? 'usbc'))!;
+    const zc = z0 + o.t + Math.max(5, U.h / 2 + 1.5);
+    const mouth = w.CrossSection.square([Math.max(0.01, U.w - 2 * U.r), Math.max(0.01, U.h - 2 * U.r)], true).offset(U.r, 'Round', 2, 24);
     const hole = mouth.extrude(far).rotate([90, 0, 0]).rotate([0, 0, 90]);
     cuts.push(hole.rotate([0, 0, ang]).translate([mx, my, zc]));
-    if (o.cavity < 12) warn = (warn ? warn + ' ' : '') + 'Für die USB-C-Buchse Hohlraum mind. 12 mm hoch machen.';
-  } else {
+    if (o.cavity < U.h + 8) warn = (warn ? warn + ' ' : '') + `Für die Buchse ${U.name} Hohlraum mind. ${Math.ceil(U.h + 8)} mm hoch machen.`;
+  } else if (!o.noExit) {
     const slot = w.Manifold.cube([far, o.cableD + 1, o.t + o.cableD + 2]).translate([0, -(o.cableD + 1) / 2, -1]).rotate([0, 0, ang]).translate([mx, my, z0]);
     cuts.push(slot);
   }
@@ -459,9 +474,10 @@ export function basePlate(w: ManifoldToplevel, M: Manifold, o: PlateOpts): Plate
     let holder = w.Manifold.union([rail(-gap / 2 - 1.6), rail(gap / 2), lipR(-gap / 2 - 1.6, 1), lipR(gap / 2, -1), w.Manifold.cube([1.6, gap + 3.2, 3.2]).translate([len / 2, -gap / 2 - 1.6, 0])]);
     const fp = w.CrossSection.square([len + 3, gap + 4], true);
     const inside = C.offset(-0.5, 'Round');
-    const fits = fp.translate([mx, my]).subtract(inside).area() < 1;
-    if (!fits) warn = (warn ? warn + ' ' : '') + 'ESP32-C3-Halter (27 × 22 mm) passt nicht ganz in den Hohlraum – Platine stattdessen mit Klebepad befestigen.';
-    else { holder = holder.rotate([0, 0, ang]).translate([mx, my, zt0 - 0.01]); plate = plate.add(holder); }
+    const ex = o.espPos?.x ?? mx, ey = o.espPos?.y ?? my, ea = o.espPos?.ang ?? ang;
+    const fits = fp.rotate(ea).translate([ex, ey]).subtract(inside).area() < 1;
+    if (!fits) warn = (warn ? warn + ' ' : '') + 'ESP32-C3-Halter (27 × 22 mm) passt an dieser Stelle nicht in den Hohlraum – verschieben oder Platine mit Klebepad befestigen.';
+    else { holder = holder.rotate([0, 0, ea]).translate([ex, ey, zt0 - 0.01]); plate = plate.add(holder); }
   }
   const model = M.subtract(w.Manifold.union(cuts));
   // Platte daneben legen
@@ -471,15 +487,23 @@ export function basePlate(w: ManifoldToplevel, M: Manifold, o: PlateOpts): Plate
 }
 
 /** Sockel unter der Figur (für liegende Figuren oder Figuren mit kleinen Füßen): konvexe Hülle der Auflagepunkte + Rand. */
-export function addPlinth(w: ManifoldToplevel, M: Manifold, o: { t: number; cavity: number; margin?: number }) {
-  const bb = M.boundingBox(), z0 = bb.min[2];
+/** Konvexe Hülle der Auflagepunkte (Schnitte knapp über dem Boden). */
+export function footHull(M: Manifold) {
+  const z0 = M.boundingBox().min[2];
   let foot = M.slice(z0 + 0.3);
   for (const h of [1, 2, 3]) foot = foot.add(M.slice(z0 + h));
   if (foot.isEmpty()) throw new Error('Keine Auflagefläche gefunden.');
-  const F = foot.hull().offset(o.margin ?? 6, 'Round', 2, 48);
+  return { hull: foot.hull(), z0 };
+}
+/** Sockel unter der Figur. margin = Rand um die Auflagepunkte, shift = Versatz in X/Y (frei verschiebbar). */
+export function addPlinth(w: ManifoldToplevel, M: Manifold, o: { t: number; cavity: number; margin?: number; shift?: [number, number] }) {
+  const { hull, z0 } = footHull(M);
+  const F = hull.offset(o.margin ?? 6, 'Round', 2, 48).translate(o.shift ?? [0, 0]);
   const hp = o.t + o.cavity + 3;
   const body = F.extrude(hp).translate([0, 0, z0 - hp]);
-  return { model: M.add(body), height: hp, area: F.area() };
+  // Auflagepunkte, die nicht auf dem Sockel stehen
+  const uncovered = hull.subtract(F).area();
+  return { model: M.add(body), body, height: hp, area: F.area(), uncovered };
 }
 /** Fläche der eigenen Standfläche einer Figur (Schnitte knapp über dem Boden) im Verhältnis zur Grundfläche. */
 export function footRatio(M: Manifold) {

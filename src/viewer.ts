@@ -16,6 +16,7 @@ export class Viewer {
   private tc: TransformControls | null = null;
   private tcObj = new THREE.Object3D();
   private tcBusy = false;
+  private xrayOn = false;
   private tcCb: ((pos: [number, number, number], n: [number, number, number]) => void) | null = null;
 
   constructor(private el: HTMLElement) {
@@ -212,6 +213,18 @@ export class Viewer {
     col.needsUpdate = true;
   }
 
+  /** Röntgenansicht: Modell halbdurchsichtig, Innenteile (Overlays) bleiben sichtbar. */
+  xray(on: boolean) {
+    this.xrayOn = on;
+    const m = this.model.children[0] as THREE.Mesh | undefined;
+    if (m) this.applyXray(m);
+  }
+  private applyXray(m: THREE.Mesh) {
+    const mat = m.material as THREE.MeshStandardMaterial;
+    mat.transparent = this.xrayOn; mat.opacity = this.xrayOn ? 0.22 : 1; mat.depthWrite = !this.xrayOn;
+    mat.needsUpdate = true;
+  }
+
   show(mesh: IndexedMesh, problemLines?: Float32Array, flippedTris?: Uint32Array, recenter = true, blueTris?: Uint32Array) {
     this.model.clear();
     const g = new THREE.BufferGeometry();
@@ -229,6 +242,7 @@ export class Viewer {
     if (flippedTris) for (const t of flippedTris) for (let k = 0; k < 3; k++) colors.set([0.9, 0.15, 0.15], (t * 3 + k) * 3);
     ng.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     const m = new THREE.Mesh(ng, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.1, side: THREE.DoubleSide }));
+    this.applyXray(m);
     m.position.copy(this.offset);
     this.model.add(m);
     if (problemLines && problemLines.length) {
