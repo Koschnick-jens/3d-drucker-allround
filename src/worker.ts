@@ -1,3 +1,4 @@
+import { scaleAbout, bboxCenter } from './mesh/xform';
 /// <reference lib="webworker" />
 import Module from 'manifold-3d';
 import wasmUrl from 'manifold-3d/manifold.wasm?url';
@@ -20,17 +21,19 @@ function compose(o: (typeof originals)[number]) {
   return weld(mergeMeshes(normal.map((p) => p.mesh)));
 }
 /** Zieht aktive Negativteile ab (wie Bambu Studio beim Slicen). Braucht ein geschlossenes Netz. */
-function subtractNegatives(o: (typeof originals)[number], mesh: IndexedMesh, wasm: Awaited<ReturnType<typeof getWasm>>, log: { steps: string[] }): IndexedMesh {
-  const negs = (o.parts ?? []).filter((p, i) => p.type === 'negative_part' && o.on![i]);
+function subtractNegatives(o: (typeof originals)[number], mesh: IndexedMesh, wasm: Awaited<ReturnType<typeof getWasm>>, log: { steps: string[] }, scale: number[] = [], back: (number | null)[] = []): IndexedMesh {
+  const negs = (o.parts ?? []).map((p, i) => ({ ...p, f: scale[i] ?? 1, back: back[i] ?? null, sh: [0, 0, 0], i })).filter((p) => p.type === 'negative_part' && o.on![p.i]).map((p) => ({ ...p, mesh: scaleAbout(p.mesh, p.f, p.sh) }));
   if (!negs.length) return mesh;
   const toM = (m: IndexedMesh) => { const x = new wasm.Mesh({ numProp: 3, vertProperties: m.positions, triVerts: m.indices }); x.merge(); return new wasm.Manifold(x); };
   const base = toM(mesh);
   if (base.status() !== 'NoError') { log.steps.push('Negativteile nicht abgezogen: Modell ist nach der Reparatur noch nicht geschlossen.'); return mesh; }
-  const r = base.subtract(wasm.Manifold.union(negs.map((n) => toM(n.mesh))));
+    // „Rückseite stehen lassen“: Negativteil hinter Mitte + back (in +Y = hinten) abschneiden
+  const cut = negs.map((n) => { const m = toM(n.mesh); if (n.back == null) return m; const { c } = bboxCenter(n.mesh); return m.trimByPlane([0, -1, 0], -(c[1] + n.back)); });
+  const r = base.subtract(wasm.Manifold.union(cut));
   const out = r.getMesh();
   const pos = new Float32Array(out.numVert * 3);
   for (let i = 0; i < out.numVert; i++) for (let k = 0; k < 3; k++) pos[i * 3 + k] = out.vertProperties[i * out.numProp + k];
-  log.steps.push(`${negs.length} Negativteil${negs.length > 1 ? 'e' : ''} abgezogen (${negs.map((n) => n.name).join(', ')})`);
+  log.steps.push(`${negs.length} Negativteil${negs.length > 1 ? 'e' : ''} abgezogen (${negs.map((n) => n.name + (Math.abs(n.f - 1) > 1e-6 ? ` ${Math.round(n.f * 100)} %` : '') + (n.back != null ? `, Rückseite ab ${n.back} mm stehen gelassen` : '')).join(', ')})`);
   return { positions: pos, indices: new Uint32Array(out.triVerts) };
 }
 const repaired = new Map<number, IndexedMesh>();
@@ -63,7 +66,7 @@ onmessage = async (ev: MessageEvent) => {
       const r = repair(o.mesh, wasm, progress);
       const log = r.log;
       if (o.parts?.some((p, i) => p.type === 'negative_part' && o.on![i])) progress('Negativteile abziehen …');
-      const mesh = subtractNegatives(o, r.mesh, wasm, log);
+      const mesh = subtractNegatives(o, r.mesh, wasm, log, d.scale, d.back);
       repaired.set(d.index, mesh);
       progress('Ergebnis prüfen …');
       const report = analyze(mesh);

@@ -1,3 +1,4 @@
+import { scaleAbout, clipBack } from './mesh/xform';
 import { Viewer } from './viewer';
 
 import { MODULES } from './modules';
@@ -73,7 +74,7 @@ store.on(() => { if (currentPage === 'purpose') purpose.refresh(); if (currentPa
 
 // ---------- Worker ----------
 const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-interface PartInfo { name: string; type: string; tris: number; on: boolean; mesh: IndexedMesh | null }
+interface PartInfo { name: string; type: string; tris: number; on: boolean; mesh: IndexedMesh | null; pct?: number; back?: number | null }
 interface Obj { name: string; mesh: IndexedMesh; report: MeshReport; parts?: PartInfo[]; thick?: Thickness; fixed?: { mesh: IndexedMesh; report: MeshReport; log: { steps: string[] } } }
 let objects: Obj[] = [];
 let current = 0;
@@ -99,7 +100,7 @@ worker.onmessage = (ev) => {
   } else if (d.type === 'reloaded') {
     busy();
     const o = objects[d.index];
-    o.mesh = d.mesh; o.report = d.report; o.parts = d.parts; o.fixed = undefined; o.thick = undefined;
+    o.mesh = d.mesh; o.report = d.report; o.parts = (d.parts as PartInfo[]).map((p, i) => ({ ...p, pct: o.parts?.[i]?.pct, back: o.parts?.[i]?.back })); o.fixed = undefined; o.thick = undefined;
     showFixed = false;
     update(false);
   } else if (d.type === 'repaired') {
@@ -135,7 +136,7 @@ vEl.ondragleave = () => vEl.classList.remove('over');
 vEl.ondrop = (e) => { e.preventDefault(); vEl.classList.remove('over'); const f = e.dataTransfer?.files[0]; if (f) loadFile(f); };
 $<HTMLSelectElement>('object').onchange = (e) => { current = +(e.target as HTMLSelectElement).value; showFixed = !!objects[current].fixed; update(true); };
 
-$('btn-repair').onclick = () => { busy('Reparatur startet …'); worker.postMessage({ type: 'repair', index: current }); };
+$('btn-repair').onclick = () => { busy('Reparatur startet …'); worker.postMessage({ type: 'repair', index: current, scale: objects[current]?.parts?.map((p) => (p.pct ?? 100) / 100), back: objects[current]?.parts?.map((p) => p.back ?? null) }); };
 $('btn-view').onclick = () => { showFixed = !showFixed; update(false); };
 $('btn-3mf').onclick = () => worker.postMessage({ type: 'export', index: current, format: '3mf' });
 $('btn-stl').onclick = () => worker.postMessage({ type: 'export', index: current, format: 'stl' });
@@ -148,7 +149,7 @@ function update(recenter: boolean) {
   if (store.model?.mesh !== best.mesh) store.setModel({ index: current, name: o.name, mesh: best.mesh, report: best.report, repaired: !!o.fixed });
   viewer.show(view.mesh, view.report.problemLines, view.report.flippedTris, recenter);
   if (!(showFixed && o.fixed) && o.parts) {
-    const neg = o.parts.filter((p) => p.on && p.type === 'negative_part' && p.mesh).map((p) => p.mesh!);
+    const neg = o.parts.filter((p) => p.on && p.type === 'negative_part' && p.mesh).map((p) => clipBack(scaleAbout(p.mesh!, (p.pct ?? 100) / 100), p.back ?? null));
     const mod = o.parts.filter((p) => p.on && p.type !== 'negative_part' && p.type !== 'normal_part' && p.mesh).map((p) => p.mesh!);
     if (neg.length) viewer.addOverlay(neg, 0xff4d4d, 0.45);
     if (mod.length) viewer.addOverlay(mod, 0x3d9bff, 0.3);
@@ -189,8 +190,9 @@ function renderPanel() {
   if (o.parts) {
     const label: Record<string, string> = { normal_part: 'Teil', negative_part: 'Negativteil', modifier_part: 'Modifier', support_enforcer: 'Stützen-Erzwinger', support_blocker: 'Stützen-Blocker' };
     html += `<h4>Bauteile der 3MF (${o.parts.length})</h4>
-      <table class="stats parts-list">${o.parts.map((p, i) => `<tr><td><label><input type="checkbox" data-part="${i}" ${p.on ? 'checked' : ''}> ${escH(p.name)}</label></td><td class="muted">${label[p.type] ?? escH(p.type)}</td></tr>`).join('')}</table>
-      <p class="muted">Haken entfernen = Teil weglassen. <span style="color:#ff7a7a">Rot</span> = Negativteil: wird wie in Bambu Studio beim „Automatisch reparieren“ abgezogen. Modifier und Stützen-Erzwinger werden nicht gedruckt.</p>`;
+      <table class="stats parts-list">${o.parts.map((p, i) => `<tr><td><label><input type="checkbox" data-part="${i}" ${p.on ? 'checked' : ''}> ${escH(p.name)}</label></td><td class="muted">${label[p.type] ?? escH(p.type)}${p.type === 'negative_part' ? `<br><input type="number" data-pct="${i}" min="30" max="150" step="1" value="${p.pct ?? 100}" style="width:62px" title="Größe des Negativteils"> %<br><label title="Hinter dieser Linie (gemessen ab Mitte des Negativteils nach hinten) wird nichts abgezogen"><input type="checkbox" data-backon="${i}" ${p.back != null ? 'checked' : ''}> Rückseite stehen lassen ab</label> <input type="number" data-back="${i}" step="0.5" value="${p.back ?? 0}" style="width:62px" ${p.back != null ? '' : 'disabled'}> mm` : ''}</td></tr>`).join('')}</table>
+      <p class="muted">Haken entfernen = Teil weglassen. <span style="color:#ff7a7a">Rot</span> = Negativteil: wird wie in Bambu Studio beim „Automatisch reparieren“ abgezogen. Modifier und Stützen-Erzwinger werden nicht gedruckt.</p>
+      ${o.parts.some((p) => p.type === 'negative_part') ? `<p class="muted">Ein Negativteil schneidet <b>alles</b> weg, was in ihm liegt – auch Bart, Haare oder Finger, die darüber liegen (Bambu Studio macht das beim Slicen genauso, zeigt es vorher aber nicht). Mit <b>%</b> lässt es sich verkleinern. <b>Rückseite stehen lassen</b> zieht nur den vorderen Teil ab – was dahinter liegt (z. B. Bart und Brust hinter einer Kugel) bleibt als glatte Wand erhalten. 0 mm = ab der Mitte, positive Werte = weiter hinten. Danach neu „Automatisch reparieren“.</p>` : ''}`;
   }
   html += reportBlock(showFixed && o.fixed ? o.fixed.report : o.report);
   if (o.fixed) {
@@ -204,6 +206,14 @@ function renderPanel() {
       <table class="stats"><tr><td>Dünnste Stelle</td><td>${fmt(th.min, 2)} mm</td></tr><tr><td>Typische Wand (Median)</td><td>${fmt(th.median, 2)} mm</td></tr></table>
       <p class="muted">Abhilfe: dünne Stellen im CAD verdicken, kleinere Düse nehmen oder in Orca „Dünne Wände erkennen“ aktivieren.</p>` : '<p class="muted">Findet Stellen, die für die gewählte Düse zu dünn sind.</p>'}`;
   $('panel').innerHTML = html;
+  $('panel').querySelectorAll<HTMLInputElement>('[data-backon]').forEach((cb) => (cb.onchange = () => { const p = o.parts![+cb.dataset.backon!]; p.back = cb.checked ? 0 : null; if (showFixed && o.fixed) showFixed = false; update(false); renderPanel(); }));
+  $('panel').querySelectorAll<HTMLInputElement>('[data-back]').forEach((inp) => (inp.onchange = () => { const p = o.parts![+inp.dataset.back!]; p.back = +inp.value || 0; update(false); renderPanel(); }));
+  $('panel').querySelectorAll<HTMLInputElement>('[data-pct]').forEach((inp) => (inp.onchange = () => {
+    const p = o.parts![+inp.dataset.pct!];
+    p.pct = Math.min(150, Math.max(30, +inp.value || 100));
+    if (showFixed && o.fixed) showFixed = false;
+    update(false); renderPanel();
+  }));
   $('panel').querySelectorAll<HTMLInputElement>('[data-part]').forEach((cb) => (cb.onchange = () => {
     const on = o.parts!.map((p, i) => (i === +cb.dataset.part! ? cb.checked : p.on));
     busy('Teile neu zusammenstellen …');
