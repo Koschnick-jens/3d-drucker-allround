@@ -16,6 +16,7 @@ import { mountGenerator } from './generator/page';
 import { mountSlice } from './slice/page';
 import { mountConnect } from './connect/page';
 import { mountLamp } from './lamp/page';
+import { mountLampDesigner } from './lamp/designer';
 import { mountEdit } from './edit/page';
 import { wallThickness, type Thickness } from './mesh/thickness';
 const escH = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -53,6 +54,7 @@ const generator = mountGenerator($('page-generator'));
 const slice = mountSlice($('page-slice'));
 const connect = mountConnect($('page-connect'));
 const lamp = mountLamp($('page-lamp'));
+const lampgen = mountLampDesigner($('page-lampgen'));
 const edit = mountEdit($('page-edit'));
 mountBuilder($('page-builder'), (c) => { klipper.apply(c); if (location.hash === '#klipper') klipper.refresh(); else location.hash = '#klipper'; });
 let currentPage = '';
@@ -61,7 +63,7 @@ function route() {
   const mod = MODULES.find((m) => m.id === id) ?? MODULES[0];
   currentPage = mod.id;
   menu.querySelectorAll('a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === '#' + mod.id));
-  const pages = ['repair', 'purpose', 'filament', 'support', 'infill', 'klipper', 'builder', 'generator', 'slice', 'connect', 'edit', 'lamp'];
+  const pages = ['repair', 'purpose', 'filament', 'support', 'infill', 'klipper', 'builder', 'generator', 'slice', 'connect', 'edit', 'lamp', 'lampgen'];
   for (const p of pages) $('page-' + p).hidden = mod.id !== p;
   const soon = $('page-soon');
   soon.hidden = pages.includes(mod.id);
@@ -73,6 +75,7 @@ function route() {
   if (mod.id === 'slice') requestAnimationFrame(() => slice.refresh());
   if (mod.id === 'connect') requestAnimationFrame(() => connect.refresh());
   if (mod.id === 'lamp') requestAnimationFrame(() => lamp.refresh());
+  if (mod.id === 'lampgen') requestAnimationFrame(() => lampgen.refresh());
   if (mod.id === 'edit') requestAnimationFrame(() => edit.refresh());
   if (mod.id === 'generator') requestAnimationFrame(() => generator.refresh());
   if (mod.id === 'repair') { printerSel.innerHTML = printerOptions(store.printer.id); viewer.setPlate(store.printer.volume); renderPanel(); }
