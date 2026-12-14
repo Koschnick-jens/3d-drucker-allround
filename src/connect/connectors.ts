@@ -505,6 +505,15 @@ export function addPlinth(w: ManifoldToplevel, M: Manifold, o: { t: number; cavi
   const uncovered = hull.subtract(F).area();
   return { model: M.add(body), body, height: hp, area: F.area(), uncovered };
 }
+/** Größte zusammenhängende Innenfläche (mm²) eines Schnitts h mm über dem Boden, abzüglich Wand – reicht sie für Platte + Elektronik? */
+export function floorRoom(M: Manifold, h: number, wall: number) {
+  const z0 = M.boundingBox().min[2];
+  let best = 0;
+  for (const c of M.slice(z0 + h).offset(-wall, 'Round', 2, 24).decompose()) best = Math.max(best, c.area());
+  return best;
+}
+/** Mindest-Innenfläche, damit Bodenplatte + ESP32-C3 in die Figur passen (Platte + ESP32 + Kabel, ca. 40 × 38 mm). */
+export const FLOOR_ROOM_MIN = 1500;
 /** Fläche der eigenen Standfläche einer Figur (Schnitte knapp über dem Boden) im Verhältnis zur Grundfläche. */
 export function footRatio(M: Manifold) {
   const bb = M.boundingBox(), z0 = bb.min[2];

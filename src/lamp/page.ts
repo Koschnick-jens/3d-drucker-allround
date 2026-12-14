@@ -1,9 +1,9 @@
 import type { Manifold, ManifoldToplevel } from 'manifold-3d';
 import { LIGHTS, SWITCHES, VENTS, SAFETY, STRIP_TYPES, controlPlan, partTemp, type LightDef, type Bulb, type SwitchDef, type Volt, type StripType } from './data';
-import { frame, basePlate, addPlinth, footRatio, footHull, PLATE_DEFAULT, PLATE_JOINS, USB_TYPES, joinText, type PlateOpts, type PlateJoin, type UsbType } from '../connect/connectors';
+import { frame, basePlate, addPlinth, footRatio, footHull, floorRoom, FLOOR_ROOM_MIN, PLATE_DEFAULT, PLATE_JOINS, USB_TYPES, joinText, type PlateOpts, type PlateJoin, type UsbType } from '../connect/connectors';
 import { makeGuide, makeEsphome, wireFor, priceOf, eur, PRICE_DATE, type GuideCtx } from './guide';
 import { modelOp } from '../edit/cad';
-import { surfacePath, closestSurface, type SurfPt } from './surface';
+import { surfacePath, closestSurface, signedDistFn, rayHit, type SurfPt } from './surface';
 import { manifold, toIndexed, gcScope } from '../wasm';
 import { mergeMeshes } from '../io/parse';
 import { Viewer } from '../viewer';
@@ -149,7 +149,7 @@ export function mountLamp(root: HTMLElement) {
     }
     return segs.length ? w.Manifold.union(segs) : w.Manifold.sphere(0.01, 4);
   }
-  const HOLLOW_WALL = 2.4;
+  const HOLLOW_WALL = 2.4, HOLLOW_MAX_TRIS = 1500000;
   /** Ausschnitt bzw. Führung für einen Streifen. mode 'wall' liefert die Führungsrippen (werden angefügt, nicht abgezogen). */
   function stripCut(w: ManifoldToplevel, s: Strip, mode: StripMode = s.mode) {
     const wd = s.def.strip!.width + 0.6, P = stripPath(s);
@@ -212,14 +212,20 @@ export function mountLamp(root: HTMLElement) {
     return M;
   }
 
-  let ratio: number | null = null, ratioFor: IndexedMesh | null = null;
+  let ratio: number | null = null, ratioFor: IndexedMesh | null = null, room = 0;
+  /** Passt Bodenplatte + Elektronik in die Figur? Sonst Sockel. (Standfläche ≥ 12 % UND zusammenhängender Innenraum im Fuß) */
+  function measureFloor(M: Manifold) {
+    const r = footRatio(M);
+    const rm = Math.min(floorRoom(M, 3, plate.wall), floorRoom(M, plate.t + plate.cavity, plate.wall));
+    return { r, rm, needPlinth: r < 0.12 || rm < FLOOR_ROOM_MIN };
+  }
   /** Anteil der Standfläche an der Grundfläche (für „Boden automatisch“), wird im Hintergrund berechnet. */
   function ratioCache() {
     if (!store.model) return null;
     const m = getWork();
     if (ratioFor !== m) {
       ratioFor = m; ratio = null; footPoly = null;
-      manifold().then(async (w) => { const gc = gcScope(w); try { const M = await base(w); if (ratioFor === m) { ratio = footRatio(M); const f = footHull(M); footPoly = { polys: f.hull.toPolygons() as [number, number][][], z0: f.z0 }; } } catch { /* egal */ } gc.end(); if (ratioFor === m) panel(); });
+      manifold().then(async (w) => { const gc = gcScope(w); try { const M = await base(w); if (ratioFor === m) { const fl = measureFloor(M); ratio = fl.r; room = fl.rm; const f = footHull(M); footPoly = { polys: f.hull.toPolygons() as [number, number][][], z0: f.z0 }; } } catch { /* egal */ } gc.end(); if (ratioFor === m) panel(); });
     }
     return ratio;
   }
@@ -234,24 +240,38 @@ export function mountLamp(root: HTMLElement) {
     }
     return boxV;
   }
-  const plinthExpected = () => plateOn && (floorMode === 'plinth' || (floorMode === 'auto' && ratio != null && ratio < 0.12));
+  const plinthExpected = () => plateOn && (floorMode === 'plinth' || (floorMode === 'auto' && ratio != null && (ratio < 0.12 || room < FLOOR_ROOM_MIN)));
   const plinthH = () => plate.t + plate.cavity + 3;
   /** Unterkante des Bodens (Figur oder Sockel) vor dem Erzeugen */
   const floorZ = () => wbox().min[2] - (plinthExpected() ? plinthH() : 0);
   const midXY = (): [number, number] => { const b = wbox(); return [(b.min[0] + b.max[0]) / 2 + (plinthExpected() ? plinthOff[0] : 0), (b.min[1] + b.max[1]) / 2 + (plinthExpected() ? plinthOff[1] : 0)]; };
   const espP = () => espAt ?? { x: midXY()[0], y: midXY()[1], ang: [0, 90, 180, 270][plate.exit] ?? 90 };
   /** Vorschlag für die Buchse: Wand des Boden-Hohlraums in Richtung „Kabelausgang“. */
-  function usbDefault() {
-    const b = wbox(), [cx, cy] = midXY(), u = USB_TYPES.find((x) => x.id === usbType)!;
-    const a = ((([0, 90, 180, 270][plate.exit] ?? 90) * Math.PI) / 180), d: V3 = [Math.cos(a), Math.sin(a), 0];
-    let px = cx + d[0] * (b.max[0] - b.min[0]) / 2, py = cy + d[1] * (b.max[1] - b.min[1]) / 2;
+  /** Punkt auf der Außenwand des Bodens (Sockel oder Fuß der Figur) in Richtung angDeg, Höhe z. */
+  function floorWallPoint(angDeg: number, z: number): { pos: V3; n: V3 } {
+    const b = wbox(), [cx, cy] = midXY();
+    const a = (angDeg * Math.PI) / 180, d: V3 = [Math.cos(a), Math.sin(a), 0];
     if (plinthExpected() && footPoly) {
-      // Außenwand des Sockels in dieser Richtung (Hülle + Rand + Versatz), auf der Linie durch die Mitte
-      const pts = footPoly.polys.flat();
-      const far = Math.max(...pts.map((q) => (q[0] - cx + plinthOff[0]) * d[0] + (q[1] - cy + plinthOff[1]) * d[1])) + plinthMargin;
-      px = cx + d[0] * far; py = cy + d[1] * far;
+      // Strahl von der Mitte gegen die (konvexe) Hülle, plus Rand
+      let tHit = 0;
+      for (const poly of footPoly.polys) for (let i = 0; i < poly.length; i++) {
+        const P = poly[i], Q = poly[(i + 1) % poly.length];
+        const ex = Q[0] - P[0], ey = Q[1] - P[1], ox = P[0] + plinthOff[0] - cx, oy = P[1] + plinthOff[1] - cy;
+        const den = d[0] * ey - d[1] * ex; if (Math.abs(den) < 1e-9) continue;
+        const t = (ox * ey - oy * ex) / den, u = (ox * d[1] - oy * d[0]) / den;
+        if (u >= 0 && u <= 1 && t > tHit) tHit = t;
+      }
+      return { pos: [cx + d[0] * (tHit + plinthMargin), cy + d[1] * (tHit + plinthMargin), z], n: d };
     }
-    return { pos: [px, py, floorZ() + plate.t + Math.max(5, u.h / 2 + 1.5)] as V3, n: d, rot: 0 };
+    const far = Math.abs(d[0]) > 0.5 ? (b.max[0] - b.min[0]) / 2 : (b.max[1] - b.min[1]) / 2;
+    const s = closestSurface(getWork(), [cx + d[0] * (far + 20), cy + d[1] * (far + 20), z]);
+    return s ? { pos: [s.pos[0], s.pos[1], z], n: d } : { pos: [cx + d[0] * far, cy + d[1] * far, z], n: d };
+  }
+  const exitAng = () => [0, 90, 180, 270][plate.exit] ?? 90;
+  /** Vorschlag für die Buchse: Wand des Boden-Hohlraums in Richtung „Kabelausgang“. */
+  function usbDefault() {
+    const u = USB_TYPES.find((x) => x.id === usbType)!;
+    return { ...floorWallPoint(exitAng(), floorZ() + plate.t + Math.max(5, u.h / 2 + 1.5)), rot: 0 };
   }
   function partAt(k: PartKey): { pos: V3; n: V3 } | null {
     if (k === 'sw') return swAt;
@@ -408,10 +428,11 @@ export function mountLamp(root: HTMLElement) {
 
   // ---------- Platz automatisch finden ----------
   /** Sucht im Inneren der Figur die Stelle, an der das Leuchtmittel (senkrecht) mit Wand ringsum den meisten Platz hat. */
-  async function autoPlace() {
-    if (!store.model) return;
+  async function autoPlace(): Promise<boolean> {
+    if (!store.model) return false;
+    let placed = false;
     const def = lightDef;
-    if (def.strip && !def.column) { say('LED-Streifen ohne Fassung bitte per Klick legen – oder „LED-Lichtsäule innen“ wählen, die wird automatisch platziert.', 'warn'); panel(); return; }
+    if (def.strip && !def.column) { say('LED-Streifen ohne Fassung bitte per Klick legen – oder „LED-Lichtsäule innen“ wählen, die wird automatisch platziert.', 'warn'); panel(); return false; }
     await busy('Suche Platz im Inneren …');
     const w = await manifold();
     const gc = gcScope(w);
@@ -419,16 +440,17 @@ export function mountLamp(root: HTMLElement) {
       const M = await base(w);
       const bb = M.boundingBox();
       const bulb = def.bulbs.find((b) => b.id === bulbId) ?? def.bulbs[0];
-      const wall = 2;
+      // Innenwand: bei ausgehöhlter Figur 2,4 mm + Luft, sonst 2 mm
+      const wall = hollow ? HOLLOW_WALL + 1.5 : 2;
       const req = def.column ? 20 / 2 + 3 + wall : Math.max(def.sockD, bulb?.d ?? 0) / 2 + wall;
-      const need = def.column ? 30 : def.sockH + (bulb?.l ?? 0);
+      const need = def.column ? 30 : def.sockH + (bulb?.l ?? 0) + 10; // + Luft über dem Licht
       const step = Math.max(1.5, (bb.max[2] - bb.min[2]) / 120);
       const zs: number[] = [], regs: ReturnType<ManifoldToplevel['CrossSection']['square']>[] = [], rmax: number[] = [];
       for (let z = bb.min[2] + 2; z < bb.max[2] - 1; z += step) {
         const sl = M.slice(z);
         zs.push(z); regs.push(sl.offset(-req, 'Round'));
         // größter Innenkreis (grob, für die Meldung)
-        let lo = 0, hi = 80; for (let k = 0; k < 7; k++) { const mid = (lo + hi) / 2; if (sl.offset(-mid, 'Round').isEmpty()) hi = mid; else lo = mid; } rmax.push(lo);
+        const amax = Math.max(0, ...sl.decompose().map((c) => c.area())); let lo = 0, hi = Math.min(80, Math.sqrt(amax / Math.PI)); for (let k = 0; k < 7; k++) { const mid = (lo + hi) / 2; if (sl.offset(-mid, 'Round').isEmpty()) hi = mid; else lo = mid; } rmax.push(lo);
       }
       const nWin = Math.max(1, Math.ceil(need / step));
       let best: { z: number; area: number; c: [number, number]; len: number } | null = null;
@@ -447,8 +469,9 @@ export function mountLamp(root: HTMLElement) {
       const fitTxt = fitList.length ? ` Senkrecht passen würden: ${fitList.join(', ')}.` : ' Senkrecht passt keine Fassung – LED-Streifen/LED-Filament in Nut oder Kanal verwenden.';
       if (!best) {
         const mi = rmax.indexOf(Math.max(...rmax));
-        say(`Kein Platz für ${def.name} senkrecht im Inneren: gebraucht Ø ${fmt(req * 2)} mm über ${fmt(need)} mm Höhe, die Figur hat innen höchstens Ø ${fmt(rmax[mi] * 2)} mm (auf Höhe ${fmt(zs[mi] - bb.min[2])} mm). Figur größer skalieren oder andere Fläche als Boden (Rechtsklick).${fitTxt}`, 'warn');
+        say(`Kein Platz für ${def.name} senkrecht im Inneren: gebraucht Ø ${fmt(req * 2)} mm über ${fmt(need)} mm Höhe, so viel Platz am Stück hat die Figur innen nirgends (breiteste Stelle auf Höhe ${fmt(zs[mi] - bb.min[2])} mm, ca. Ø ${fmt(rmax[mi] * 2)} mm, aber nicht hoch genug). Figur größer skalieren oder andere Fläche als Boden (Rechtsklick).${fitTxt}`, 'warn');
       } else {
+        placed = true;
         const pos: V3 = [best.c[0], best.c[1], best.z + (def.sockIn || 0)];
         const keep = upright; upright = true;
         addLight(pos, [0, 0, 1]);
@@ -462,6 +485,7 @@ export function mountLamp(root: HTMLElement) {
     gc.end();
     await busy(null);
     showModel(); panel();
+    return placed;
   }
 
   // ---------- Prüfen ----------
@@ -560,11 +584,20 @@ export function mountLamp(root: HTMLElement) {
       let M = await base(w);
       const notes: string[] = [];
       // Boden: eigene Standfläche zu klein (liegende Figur, Füße) → Sockel unter der Figur
-      plinthUsed = plateOn && (floorMode === 'plinth' || (floorMode === 'auto' && footRatio(M) < 0.12));
+      plinthUsed = plateOn && (floorMode === 'plinth' || (floorMode === 'auto' && measureFloor(M).needPlinth));
       let didHollow = false;
       if (hollow) {
-        if (store.model.mesh.indices.length / 3 > 300000) notes.push('Nicht ausgehöhlt: Modell ist für den Browser zu fein – im Slicer 0 % Infill und 3–4 Wände einstellen, wirkt genauso.');
-        else { await busy('Höhle die Figur aus …'); M = modelOp(w, M, { op: 'hollow', wall: HOLLOW_WALL, drain: 0 }); didHollow = true; }
+        const tris = store.model.mesh.indices.length / 3;
+        if (tris > HOLLOW_MAX_TRIS) notes.push('Nicht ausgehöhlt: Modell ist für den Browser zu fein – im Slicer 0 % Infill und 3–4 Wände einstellen, wirkt genauso.');
+        else if (tris <= 40000) { await busy('Höhle die Figur aus …'); M = modelOp(w, M, { op: 'hollow', wall: HOLLOW_WALL, drain: 0 }); didHollow = true; }
+        else {
+          // feine Modelle: Innenkörper über Abstandsfeld (schnell, Wand ± ca. 0,5 mm)
+          await busy('Höhle die Figur aus (Abstandsfeld) …');
+          const bb = M.boundingBox(), vol = (bb.max[0] - bb.min[0]) * (bb.max[1] - bb.min[1]) * (bb.max[2] - bb.min[2]);
+          const edge = Math.max(1, Math.cbrt(vol / 400000));
+          const inner = w.Manifold.levelSet(signedDistFn(getWork()), { min: [bb.min[0] + 1, bb.min[1] + 1, bb.min[2] + 1], max: [bb.max[0] - 1, bb.max[1] - 1, bb.max[2] - 1] }, edge, HOLLOW_WALL);
+          if (!inner.isEmpty()) { M = M.subtract(inner); didHollow = true; } else notes.push('Nicht ausgehöhlt: zu dünn für 2,4 mm Wand.');
+        }
       }
       // LED-Führung innen an der Wand (nur bei ausgehöhlter Figur, sonst Kanal unter der Oberfläche)
       const ribs: Manifold[] = [];
@@ -577,7 +610,7 @@ export function mountLamp(root: HTMLElement) {
         const p = addPlinth(w, M, { t: plate.t, cavity: plate.cavity, margin: plinthMargin, shift: plinthOff });
         M = p.model; zFloor -= p.height;
         if (p.uncovered > 1) notes.push(`Achtung: ${fmt(p.uncovered, 0)} mm² Auflagefläche stehen nicht auf dem Sockel – Sockel zurückschieben oder Rand vergrößern.`);
-        notes.push(`Sockel unter der Figur (${Math.round(p.height)} mm hoch), weil die Figur nur kleine Auflageflächen hat – Bodenplatte und Elektronik sitzen im Sockel.`);
+        notes.push(`Sockel unter der Figur (${Math.round(p.height)} mm hoch), weil ${floorMode === 'plinth' ? 'so gewählt' : 'im Fuß der Figur kein zusammenhängender Platz für Platte und Elektronik ist'} – Bodenplatte und Elektronik sitzen im Sockel.`);
       }
       const cuts: Manifold[] = [];
       const posts: Manifold[] = [], cables: Manifold[] = [];
@@ -592,6 +625,16 @@ export function mountLamp(root: HTMLElement) {
           cables.push(place(w.Manifold.cylinder(L + 0.6, 4.5, 4.5, 32).translate([0, 0, -l.sink - L]), l));
           // Kabelrohr: überbrückt Luft zwischen Figur und Boden/Sockel (z. B. unter dem Bauch einer liegenden Figur)
           if (l.n[2] > 0.7) posts.push(place(w.Manifold.cylinder(L, 7, 7, 32).translate([0, 0, -l.sink - L]), l));
+        }
+      }
+      // LED-Streifen: Kabel vom Anfang des Verlaufs senkrecht nach unten in den Boden (Kabelrohr überbrückt Luft unter dem Bauch)
+      for (const s0 of strips.filter((x, i) => i === 0 || strips[i - 1].b !== x.a)) {
+        const d = s0.mode === 'out' ? 2.5 : s0.mode === 'chan' ? 2.7 : HOLLOW_WALL + 1.5;
+        const p0: V3 = [s0.a[0] - s0.n[0] * d, s0.a[1] - s0.n[1] * d, s0.a[2] - s0.n[2] * d];
+        const L = p0[2] - zFloor;
+        if (L > 2) {
+          cables.push(w.Manifold.cylinder(L + 0.6, 3.5, 3.5, 24).translate([p0[0], p0[1], zFloor]));
+          posts.push(w.Manifold.cylinder(L - 2, 6, 6, 24).translate([p0[0], p0[1], zFloor]));
         }
       }
       // Rohre und Kanäle enden an der Hohlraum-Decke (sonst stehen sie im Hohlraum bzw. stören Halter und Platte)
@@ -784,10 +827,10 @@ export function mountLamp(root: HTMLElement) {
         ${(() => { const hmax = Math.max(0, ...plan.parts.filter((p) => p.dims[0]).map((p) => Math.min(...p.dims))); return hmax && plateOn && hmax + 3 > plate.cavity ? `<div class="issue warn">Hohlraum im Fuß (${plate.cavity} mm) ist für die Bauteile knapp – Hohlraum-Höhe auf mind. ${Math.ceil(hmax + 3)} mm stellen.</div>` : ''; })()}` : '<p class="muted">Erst ein Leuchtmittel setzen – die Spannung ergibt sich daraus.</p>'}
 
       <h4>5 · Figur &amp; Bodenplatte</h4>
-      <label class="inline"><b>Figur aushöhlen</b><input type="checkbox" id="l-hollow" ${hollow ? 'checked' : ''}><span class="muted">${store.model.mesh.indices.length / 3 > 300000 ? 'bei so feinen Modellen besser im Slicer: 0 % Infill, 3–4 Wände' : '2,4 mm Wand'}</span></label>
+      <label class="inline"><b>Figur aushöhlen</b><input type="checkbox" id="l-hollow" ${hollow ? 'checked' : ''}><span class="muted">${store.model.mesh.indices.length / 3 > HOLLOW_MAX_TRIS ? 'bei so feinen Modellen besser im Slicer: 0 % Infill, 3–4 Wände' : '2,4 mm Wand'}</span></label>
       <label class="inline"><b>Bodenplatte</b><input type="checkbox" id="l-plate" ${plateOn ? 'checked' : ''}></label>
       ${plateOn ? `<label class="inline"><b>Boden</b><select id="l-floor"><option value="auto" ${floorMode === 'auto' ? 'selected' : ''}>automatisch</option><option value="figure" ${floorMode === 'figure' ? 'selected' : ''}>in der Figur (Standfläche)</option><option value="plinth" ${floorMode === 'plinth' ? 'selected' : ''}>Sockel unter der Figur</option></select></label>
-        <p class="muted">${(() => { const r = ratioCache(); return r == null ? '' : r < 0.12 ? `Standfläche nur ${fmt(r * 100)} % der Grundfläche (z. B. liegende Figur) – automatisch kommt ein Sockel darunter, Platte und Elektronik sitzen im Sockel.` : `Standfläche ${fmt(r * 100)} % der Grundfläche – die Platte kommt in die Figur.`; })()} Andere Seite als Boden: Rechtsklick auf die Figur.</p>
+        <p class="muted">${(() => { const r = ratioCache(); return r == null ? 'Prüfe den Platz im Fuß …' : r < 0.12 ? `Standfläche nur ${fmt(r * 100)} % der Grundfläche (z. B. liegende Figur) – automatisch kommt ein Sockel darunter, Platte und Elektronik sitzen im Sockel.` : room < FLOOR_ROOM_MIN ? `Die Figur steht auf ${fmt(r * 100)} % ihrer Grundfläche, aber auf mehreren dünnen Teilen (Beine, Hände) – der größte Innenraum im Fuß hat nur ${fmt(room, 0)} mm² (nötig ca. ${FLOOR_ROOM_MIN} mm² für Platte + ESP32). Automatisch kommt deshalb ein Sockel darunter.` : `Standfläche ${fmt(r * 100)} % der Grundfläche, Innenraum im Fuß ${fmt(room, 0)} mm² – die Platte kommt in die Figur.`; })()} Andere Seite als Boden: Rechtsklick auf die Figur.</p>
         ${plinthExpected() ? pbtn('plinth', 'Sockel verschieben, Rand ändern …') : ''}
         <label class="inline"><b>ESP32-C3-Halter</b><input type="checkbox" id="l-esph" ${espHolder ? 'checked' : ''} ${esp ? '' : 'disabled'}><span class="muted">${esp ? 'Schienen für ESP32-C3 SuperMini (22,5 × 18 mm) auf der Platte' : 'erst oben „ESP32 zwischenschalten“ wählen'}</span></label>
         ${esp && espHolder ? pbtn('esp', 'ESP32 verschieben / drehen …') : ''}
@@ -926,43 +969,87 @@ export function mountLamp(root: HTMLElement) {
   async function ensureFoot() {
     if (ratio != null && footPoly && ratioFor === getWork()) return;
     const w = await manifold(); const gc = gcScope(w);
-    try { const M = await base(w); ratioFor = getWork(); ratio = footRatio(M); const f = footHull(M); footPoly = { polys: f.hull.toPolygons() as [number, number][][], z0: f.z0 }; } catch { /* egal */ }
+    try { const M = await base(w); ratioFor = getWork(); const fl = measureFloor(M); ratio = fl.r; room = fl.rm; const f = footHull(M); footPoly = { polys: f.hull.toPolygons() as [number, number][][], z0: f.z0 }; } catch { /* egal */ }
     gc.end();
+  }
+  /** LED-Streifen automatisch innen am Rücken: größter Innenraum (Rumpf) suchen, entlang seiner Längsachse
+   *  von innen nach oben gegen die Wand – so landet er im Rumpf, nicht auf Kopf oder Haaren. */
+  async function autoStrip(type: StripType, volt: Volt, smode: StripMode) {
+    const w = await manifold(); const gc = gcScope(w);
+    let len = 0;
+    try {
+      const M = await base(w), bb = M.boundingBox(), H = bb.max[2] - bb.min[2];
+      let best: { z: number; poly: [number, number][]; area: number } | null = null;
+      for (let z = bb.min[2] + H * 0.15; z < bb.max[2] - H * 0.1; z += Math.max(2, H / 40)) {
+        for (const c of M.slice(z).offset(-(HOLLOW_WALL + 2), 'Round', 2, 24).decompose()) {
+          const a2 = c.area();
+          if (!best || a2 > best.area) best = { z, area: a2, poly: (c.toPolygons() as [number, number][][]).flat() };
+        }
+      }
+      if (best && best.poly.length > 2) {
+        const P = best.poly, n = P.length;
+        const mx = P.reduce((s2, q) => s2 + q[0], 0) / n, my = P.reduce((s2, q) => s2 + q[1], 0) / n;
+        let sxx = 0, syy = 0, sxy = 0; for (const q of P) { const x = q[0] - mx, y = q[1] - my; sxx += x * x; syy += y * y; sxy += x * y; }
+        const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy), e = [Math.cos(ang), Math.sin(ang)];
+        const pr = P.map((q) => (q[0] - mx) * e[0] + (q[1] - my) * e[1]);
+        const lo = Math.min(...pr) * 0.75, hi = Math.max(...pr) * 0.75;
+        const m = getWork(), pts: SurfPt[] = [];
+        for (let k = 0; k <= 5; k++) {
+          const t = lo + ((hi - lo) * k) / 5;
+          const h = rayHit(m, [mx + e[0] * t, my + e[1] * t, best.z], [0, 0, 1], H);
+          if (h && h.n[2] > 0.2) pts.push(h);
+        }
+        const def = LIGHTS.find((l) => l.id === 'strip')!;
+        for (let i = 0; i + 1 < pts.length; i++) {
+          const s2: Strip = { id: nextId++, def, a: pts[i].pos, b: pts[i + 1].pos, n: pts[i].n, type, volt, mode: smode };
+          strips.push(s2); len += stripLen(s2);
+        }
+      }
+    } catch { /* kein Weg */ }
+    gc.end();
+    return len;
   }
   async function autoFill() {
     if (!store.model) return;
     await busy('Bestücke automatisch …');
     restoring = true;
-    lights = []; strips = []; sel = null; selX = null; result = null; measLines = null;
-    const done: string[] = [];
-    // 1) Leuchtmittel: LED-Ring, sonst Lichtsäule, sonst LED-Streifen innen an der Wand
-    const keep = { lightDef, bulbId };
-    for (const id of ['ring', 'column']) {
-      lightDef = LIGHTS.find((l) => l.id === id)!; bulbId = id === 'column' ? 'c5' : lightDef.bulbs[0].id;
-      await autoPlace();
-      if (lights.length) { done.push(`${lightDef.name.replace(/ \(.*\)/, '')} im größten Hohlraum`); break; }
+    lights = []; strips = []; sel = null; selX = null; result = null; measLines = null; mode = null; pendingA = null;
+    const done: string[] = [], miss: string[] = [];
+    if (store.model.mesh.indices.length / 3 <= HOLLOW_MAX_TRIS) hollow = true;
+    else miss.push('Figur ist zu fein zum Aushöhlen im Browser – im Slicer 0 % Infill und 3–4 Wände einstellen');
+    const chosen = lightDef, chosenBulb = bulbId;
+    const stripType = sType.volts.includes(sVolt) ? sType : STRIP_TYPES[0];
+    if (chosen.strip && !chosen.column) {
+      // deine Wahl: LED-Streifen → innen verlegen, kein Ring
+      const len = await autoStrip(stripType, sVolt, sMode);
+      if (len > 0) done.push(`${stripType.name}, ${sVolt} V, ${STRIP_MODES.find((x) => x.id === sMode)!.name.split(',')[0]}, entlang des Rückens (${fmt(len / 10)} cm)`);
+      else miss.push('Kein Weg für den LED-Streifen gefunden – bitte per Klick setzen');
+    } else if (await autoPlace()) {
+      done.push(`${chosen.name.replace(/ \(.*\)/, '')} im größten Innenraum`);
+    } else {
+      miss.push(`${chosen.name.replace(/ \(.*\)/, '')} passt nicht hinein: ${msg.replace(/^Kein Platz für [^:]*: /, '').replace(/\. Figur größer.*$/, '')}`);
+      for (const id of ['ring', 'column']) {
+        if (id === chosen.id) continue;
+        lightDef = LIGHTS.find((l) => l.id === id)!; bulbId = id === 'column' ? 'c5' : lightDef.bulbs[0].id;
+        if (await autoPlace()) { done.push(`stattdessen ${lightDef.name.replace(/ \(.*\)/, '')} im größten Innenraum`); break; }
+      }
+      lightDef = chosen; bulbId = chosenBulb;
+      if (!lights.length) { const ft = STRIP_TYPES[0], fv: Volt = 5; const len = await autoStrip(ft, fv, 'wall'); if (len > 0) done.push(`stattdessen ${ft.name} ${fv} V innen an der Wand entlang des Rückens (${fmt(len / 10)} cm)`); }
     }
-    ({ lightDef, bulbId } = keep);
-    const m = getWork(), b = wbox(), cy = (b.min[1] + b.max[1]) / 2, cx = (b.min[0] + b.max[0]) / 2;
-    if (!lights.length) {
-      const dx = b.max[0] - b.min[0], dy = b.max[1] - b.min[1];
-      const A: V3 = dx >= dy ? [b.min[0] + dx * 0.25, cy, b.max[2] + 30] : [cx, b.min[1] + dy * 0.25, b.max[2] + 30];
-      const B: V3 = dx >= dy ? [b.max[0] - dx * 0.25, cy, b.max[2] + 30] : [cx, b.max[1] - dy * 0.25, b.max[2] + 30];
-      const pa = closestSurface(m, A), pb = closestSurface(m, B);
-      const def = LIGHTS.find((l) => l.id === 'strip')!, type = STRIP_TYPES.find((t) => t.id === 'ws2812')!;
-      if (pa && pb) { strips.push({ id: nextId++, def, a: pa.pos, b: pb.pos, n: pa.n, type, volt: 5, mode: 'wall' }); done.push('LED-Streifen WS2812B innen entlang der Oberseite (für eine Fassung ist kein Platz)'); }
-    }
-    // 2) Elektronik: ESP32-C3 + USB-C (5 V), Touch hinten
+    // Elektronik in den Boden (Fuß oder Sockel): ESP32, Buchse, Touch an der Bodenwand
     esp = true; espHolder = true; espAt = null; plateOn = true;
-    if (store.model.mesh.indices.length / 3 <= 300000) hollow = true;
-    await ensureFoot();
-    usb = true; usbType = 'usbc'; usbAt = usbDefault();
-    done.push(`ESP32-C3 auf der Bodenplatte${plinthExpected() ? ' im Sockel' : ''}`, 'USB-C-Buchse an der Rückseite des Bodens');
-    const t = closestSurface(m, [cx, b.max[1] + 50, b.min[2] + (b.max[2] - b.min[2]) * 0.6]);
+    plate.cavity = Math.max(plate.cavity, Math.ceil(touchH + 6));
+    ratioFor = null; await ensureFoot();
+    const pl = plinthExpected();
+    done.push(pl ? (ratio != null && ratio < 0.12 ? 'Sockel unter der Figur (sie liegt nur mit kleinen Flächen auf)' : `Sockel unter der Figur (im Fuß nur ${fmt(room, 0)} mm² zusammenhängender Platz, nötig ca. ${FLOOR_ROOM_MIN})`) : 'Bodenplatte im Fuß der Figur');
+    const v = voltOf() ?? sVolt;
+    usb = true; usbType = v <= 5 ? 'usbc' : 'dc'; usbAt = usbDefault();
+    done.push(`ESP32-C3 auf der Bodenplatte${pl ? ' im Sockel' : ''}`, `${usbType === 'usbc' ? 'USB-C-Buchse' : 'Hohlstecker-Buchse'} hinten am ${pl ? 'Sockel' : 'Fuß'}`);
     sw = SWITCHES.find((x) => x.id === 'touch')!;
-    if (t) { swAt = { pos: t.pos, n: t.n }; done.push('Touch-Sensor innen an der Rückseite'); }
+    swAt = floorWallPoint(exitAng() + 180, floorZ() + plate.t + plate.cavity / 2 + 1.5);
+    done.push(`Touch-Sensor innen an der Vorderwand des ${pl ? 'Sockels' : 'Fußes'} (flache Wand – an gewölbten Stellen wie dem Po steht die flache Platine sonst heraus)`);
     await busy(null); restoring = false;
-    say(`Automatisch bestückt: ${done.join(', ')}. Das ist ein Vorschlag – jedes Teil lässt sich mit „✋ verschieben“ ändern, „↶ Zurück“ holt den vorigen Stand.`);
+    say(`Automatisch bestückt: ${done.join(' · ')}.${miss.length ? ' ⚠ ' + miss.join(' ⚠ ') + '.' : ''} Alles ist ein Vorschlag – mit „✋ verschieben“ änderbar, „↶ Zurück“ holt den vorigen Stand.`, miss.length ? 'warn' : 'ok');
     showModel(); panel();
   }
 

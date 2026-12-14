@@ -23,7 +23,7 @@ export function closestSurface(m: IndexedMesh, p: V3): SurfPt | null {
   if (!hit) return null;
   const ix = m.indices, f = hit.faceIndex;
   a.fromArray(m.positions, ix[f * 3] * 3); b.fromArray(m.positions, ix[f * 3 + 1] * 3); c.fromArray(m.positions, ix[f * 3 + 2] * 3);
-  const n = c.clone().sub(b).cross(a.clone().sub(b)).negate().normalize();
+  const n = b.clone().sub(a).cross(c.clone().sub(a)).normalize();
   return { pos: [hit.point.x, hit.point.y, hit.point.z], n: [n.x, n.y, n.z] };
 }
 /** Weg von a nach b, alle `step` mm auf die Oberfläche gezogen (folgt der Figur, auch wo die Gerade außen verläuft). */
@@ -43,4 +43,34 @@ export function surfacePath(m: IndexedMesh, A: V3, B: V3, step = 3): SurfPt[] {
     const l = Math.hypot(...n) || 1;
     return { pos: p.pos, n: [n[0] / l, n[1] / l, n[2] / l] as V3 };
   });
+}
+
+const tq = new THREE.Vector3(), tp = new THREE.Vector3();
+/** Vorzeichenbehafteter Abstand zur Oberfläche: positiv innen. */
+export function signedDistFn(m: IndexedMesh) {
+  const t = getBvh(m), P = m.positions, ix = m.indices;
+  const target = { point: new THREE.Vector3(), distance: 0, faceIndex: 0 };
+  return (p: [number, number, number]) => {
+    tp.set(p[0], p[1], p[2]);
+    const hit = t.closestPointToPoint(tp, target as never);
+    if (!hit) return -1e3;
+    const f = hit.faceIndex;
+    a.fromArray(P, ix[f * 3] * 3); b.fromArray(P, ix[f * 3 + 1] * 3); c.fromArray(P, ix[f * 3 + 2] * 3);
+    // Außennormale (wie in closestSurface)
+    tq.copy(b).sub(a).cross(c.clone().sub(a));
+    const out = tq.dot(tp.clone().sub(hit.point)) > 0;
+    return out ? -hit.distance : hit.distance;
+  };
+}
+
+/** Strahl von p in Richtung dir: erste Fläche (z. B. von innen gegen den Rücken). */
+export function rayHit(m: IndexedMesh, p: [number, number, number], dir: [number, number, number], maxD = 200): SurfPt | null {
+  const t = getBvh(m);
+  const ray = new THREE.Ray(new THREE.Vector3(...p), new THREE.Vector3(...dir).normalize());
+  const hit = t.raycastFirst(ray, THREE.DoubleSide, 0, maxD);
+  if (!hit || hit.faceIndex == null) return null;
+  const ix = m.indices, f = hit.faceIndex;
+  a.fromArray(m.positions, ix[f * 3] * 3); b.fromArray(m.positions, ix[f * 3 + 1] * 3); c.fromArray(m.positions, ix[f * 3 + 2] * 3);
+  const n = b.clone().sub(a).cross(c.clone().sub(a)).normalize();
+  return { pos: [hit.point.x, hit.point.y, hit.point.z], n: [n.x, n.y, n.z] };
 }
