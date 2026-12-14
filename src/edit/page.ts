@@ -10,7 +10,7 @@ import type { IndexedMesh } from '../mesh/types';
 import { SHAPES, shapeLocal, placeShape, modelOp, type ModelOp } from './cad';
 import { parseCommands, EXAMPLES, type Action } from './commands';
 import { runSolid, isSolid } from './run';
-import { triNeighbors, triNormals, grow, growRing, deleteTris, keepTris, fillSmart, openEdges } from './ops';
+import { triNeighbors, triNormals, grow, growRing, deleteTris, keepTris, fillSmart, openEdges, flattenSel, smoothSel } from './ops';
 
 const fmt = (n: number, d = 1) => n.toLocaleString('de-DE', { maximumFractionDigits: d, minimumFractionDigits: d });
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -25,7 +25,11 @@ export function mountEdit(root: HTMLElement) {
   let name = 'modell';
   let nb: Int32Array | null = null, nrm: Float32Array | null = null;
   let sel = new Uint8Array(0);
-  const history: IndexedMesh[] = [];
+  type Step = { mesh: IndexedMesh; label: string };
+  const history: Step[] = [];
+  const future: Step[] = [];
+  let pending = 'Bearbeitung';
+  let rep = { d: 1, iter: 5 };
   let tool: 'select' | 'split' | 'cad' | 'cmd' = 'select';
   let cmdText = '';
   let cmdLog: string[] = [];
@@ -36,12 +40,13 @@ export function mountEdit(root: HTMLElement) {
   let parts: IndexedMesh[] = [];
   let msg = '', msgLevel: 'ok' | 'warn' | 'error' = 'ok';
   let busyOn = false;
+  let histOpen = false;
 
   root.innerHTML = `
     <div class="toolbar">
       <div class="seg tabs" style="margin-top:0"><button data-tool="select">Flächen auswählen</button><button data-tool="split">Teilen an Ebene</button><button data-tool="cad">Formen &amp; Werkzeuge</button><button data-tool="cmd">Text-Befehle</button></div>
       <span class="spacer"></span>
-      <button id="e-undo" class="btn" disabled>↶ Rückgängig</button>
+      <button id="e-undo" class="btn" disabled>↶ Rückgängig</button><button id="e-redo" class="btn" disabled title="Wiederholen">↷</button>
       <button id="e-apply" class="btn" disabled>Für alle Module übernehmen</button>
       <button id="e-stl" class="btn" disabled>STL</button><button id="e-3mf" class="btn primary" disabled>3MF herunterladen</button>
     </div>
@@ -63,7 +68,13 @@ export function mountEdit(root: HTMLElement) {
   }
 
   function setMesh(m: IndexedMesh, pushHistory: boolean, recenter = false) {
-    if (pushHistory && mesh) { history.push(mesh); if (history.length > 5) history.shift(); }
+    if (pushHistory && mesh) {
+      history.push({ mesh, label: pending }); future.length = 0;
+      // Speicher begrenzen: höchstens 15 Schritte und zusammen ~12 Mio. Dreiecke
+      let tri = 0; for (const h of history) tri += h.mesh.indices.length / 3;
+      while (history.length > 15 || (history.length > 1 && tri > 12e6)) tri -= history.shift()!.mesh.indices.length / 3;
+    }
+    pending = 'Bearbeitung';
     mesh = m; nb = null; nrm = null; sel = new Uint8Array(nTri()); parts = [];
     viewer.show(mesh, undefined, undefined, recenter);
     if (tool === 'split') showPlane();
@@ -129,7 +140,7 @@ export function mountEdit(root: HTMLElement) {
       parts = placed.map((m) => toIndexed(m));
       const merged = mergeMeshes(parts);
       const keepParts = parts;
-      setMesh(merged, true, true);
+      pending = 'Geteilt'; setMesh(merged, true, true);
       parts = keepParts;
       say(`Geteilt: ${parts.length} Teil${parts.length > 1 ? 'e' : ''}${cut.flat ? ', Schnittflächen liegen auf dem Bett' : ''}. Passstifte zum Ausrichten gibt es unter „Verbindungen einsetzen → Teilen mit Passstiften“.`);
     } catch (e) { say((e as Error).message, 'error'); }
@@ -169,7 +180,7 @@ export function mountEdit(root: HTMLElement) {
       if (r.status() !== 'NoError' || r.isEmpty()) throw new Error('Ergebnis ist leer oder ungültig.');
       const out = toIndexed(r);
       gc.end();
-      setMesh(out, true);
+      pending = done.replace(/\.$/, ''); setMesh(out, true);
       say(done);
       if (tool === 'cad') previewShape();
       ok = true;
@@ -209,6 +220,7 @@ export function mountEdit(root: HTMLElement) {
         else {
           const w = await manifold();
           const base = a.kind === 'delsel' ? deleteTris(mesh, sel) : mesh;
+          pending = a.label;
           if (a.kind === 'delsel' && !a.fill) setMesh(base, true);
           else { const r = fillSmart(weld(base), w.triangulate as never); setMesh(r.mesh, true); }
           say(a.label + '.');
@@ -257,7 +269,7 @@ export function mountEdit(root: HTMLElement) {
   const act = async (label: string, f: () => IndexedMesh | null) => {
     if (!mesh) return;
     await busy(label);
-    try { const r = f(); if (r) setMesh(r, true); } catch (e) { say((e as Error).message, 'error'); }
+    try { const r = f(); if (r) { pending = label.replace(/ …$/, ''); setMesh(r, true); } } catch (e) { say((e as Error).message, 'error'); }
     await busy(null);
     panel();
   };
@@ -265,6 +277,7 @@ export function mountEdit(root: HTMLElement) {
   function panel() {
     root.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === tool));
     q<HTMLButtonElement>('#e-undo').disabled = !history.length;
+    q<HTMLButtonElement>('#e-redo').disabled = !future.length;
     q<HTMLButtonElement>('#e-apply').disabled = q<HTMLButtonElement>('#e-stl').disabled = q<HTMLButtonElement>('#e-3mf').disabled = !mesh || mesh === source;
     const P = q('#e-panel');
     if (!mesh) {
@@ -273,7 +286,16 @@ export function mountEdit(root: HTMLElement) {
       return;
     }
     const n = selCount();
-    const info = `<p class="muted">${esc(name)} · ${fmt(nTri(), 0)} Dreiecke${history.length ? ` · ${history.length} Schritt${history.length > 1 ? 'e' : ''} rückgängig möglich` : ''}</p>${msg ? `<div class="issue ${msgLevel}">${esc(msg)}</div>` : ''}`;
+    const steps = history.length || future.length ? `<details class="hist" ${histOpen ? 'open' : ''}><summary>Verlauf: ${history.length} Schritt${history.length === 1 ? '' : 'e'}${future.length ? `, ${future.length} wiederholbar` : ''}</summary><ol style="margin:4px 0 0 18px;padding:0">
+        <li><button class="linkbtn" data-back="0">Ausgangsmodell</button></li>
+        ${history.map((h, i) => `<li>${i === history.length - 1 ? `<b>${esc(h.label)}</b> (aktuell)` : `<button class="linkbtn" data-back="${i + 1}">${esc(h.label)}</button>`}</li>`).join('')}
+        ${future.slice().reverse().map((f) => `<li class="muted"><s>${esc(f.label)}</s></li>`).join('')}</ol>
+        <p class="muted">Auf einen Schritt klicken = zurück zu diesem Stand. Durchgestrichenes kommt mit ↷ wieder.</p></details>` : '';
+    const info = `<p class="muted">${esc(name)} · ${fmt(nTri(), 0)} Dreiecke</p>${steps}${msg ? `<div class="issue ${msgLevel}">${esc(msg)}</div>` : ''}`;
+    setTimeout(() => {
+      P.querySelectorAll<HTMLButtonElement>('[data-back]').forEach((b) => (b.onclick = () => backTo(+b.dataset.back!)));
+      const d = P.querySelector<HTMLDetailsElement>('details.hist'); if (d) d.ontoggle = () => (histOpen = d.open);
+    });
     if (tool === 'split') {
       const { mn, mx } = bbox(mesh);
       const ax = cut.axis;
@@ -391,6 +413,15 @@ export function mountEdit(root: HTMLElement) {
         <button class="btn primary" id="f-delfill" ${n ? '' : 'disabled'}>Löschen + Loch schließen</button>
         <button class="btn" id="f-keep" ${n ? '' : 'disabled'}>Nur Auswahl behalten</button>
       </div>
+      <h4>Auswahl ersetzen</h4>
+      <div class="btnrow">
+        <button class="btn" id="r-fit" ${n ? '' : 'disabled'} title="Ecken auf eine mittlere Ebene schieben">Eben machen</button>
+        <button class="btn" id="r-high" ${n ? '' : 'disabled'} title="Ebene durch den höchsten Punkt – Mulden werden aufgefüllt">Mulden füllen</button>
+        <button class="btn" id="r-low" ${n ? '' : 'disabled'} title="Ebene durch den tiefsten Punkt – Buckel werden abgetragen">Buckel abtragen</button>
+      </div>
+      <label class="inline"><b>Glätten</b><input type="number" id="r-iter" min="1" max="50" step="1" value="${rep.iter}"><span class="muted">Durchgänge</span><button class="btn" id="r-smooth" ${n ? '' : 'disabled'}>Glätten</button></label>
+      <label class="inline"><b>Versetzen</b><input type="number" id="r-d" min="0.1" max="100" step="0.1" value="${rep.d}"><span class="muted">mm</span><button class="btn" id="r-down" ${n ? '' : 'disabled'}>absenken</button><button class="btn" id="r-up" ${n ? '' : 'disabled'}>anheben</button></label>
+      <p class="muted">Eben machen/Glätten verschiebt nur Ecken – die Fläche bleibt geschlossen. Absenken/Anheben (nur ebene Auswahl) setzt eine Tasche bzw. einen Sockel mit senkrechten Wänden in Form der Auswahl.</p>
       <h4>Ganzes Modell</h4>
       <div class="btnrow"><button class="btn" id="f-fill">Alle Löcher schließen</button></div>
       <p class="muted">„Loch schließen“ füllt offene Ränder – liegen alle Ränder in einer Ebene, entsteht eine saubere ebene Fläche und Bohrungen bleiben offen.</p>`;
@@ -404,6 +435,16 @@ export function mountEdit(root: HTMLElement) {
     q('#f-del').onclick = () => act('Lösche …', () => { const r = deleteTris(mesh!, sel); say(`${fmt(selCount(), 0)} Dreiecke gelöscht – ${fmt(openEdges(r), 0)} offene Kanten.`, 'warn'); return r; });
     q('#f-delfill').onclick = async () => { const w = await manifold(); act('Lösche und schließe …', () => { const r = fillSmart(weld(deleteTris(mesh!, sel)), w.triangulate as never); say(`${fmt(selCount(), 0)} Dreiecke gelöscht, ${r.planar ? 'Fläche eben neu geschlossen (Bohrungen bleiben offen)' : `${r.holes} Loch/Löcher geschlossen`}.`); return r.mesh; }); };
     q('#f-keep').onclick = () => act('Behalte Auswahl …', () => { const r = keepTris(mesh!, sel); say('Nur die Auswahl behalten (offene Fläche – zum Drucken wieder schließen).', 'warn'); return r; });
+    const flat = (wh: 'fit' | 'high' | 'low', lbl: string) => act(lbl + ' …', () => { const r = flattenSel(mesh!, sel, wh); if (r.moved) say(`${lbl}: ${fmt(r.moved, 0)} Ecken verschoben, höchstens ${fmt(r.maxShift, 2)} mm.`); else say('Die Auswahl ist schon eben.', 'warn'); return r.moved ? r.mesh : null; });
+    q('#r-fit').onclick = () => flat('fit', 'Eben gemacht');
+    q('#r-high').onclick = () => flat('high', 'Mulden gefüllt');
+    q('#r-low').onclick = () => flat('low', 'Buckel abgetragen');
+    q<HTMLInputElement>('#r-iter').onchange = (e) => (rep.iter = Math.min(50, Math.max(1, +(e.target as HTMLInputElement).value)));
+    q<HTMLInputElement>('#r-d').onchange = (e) => (rep.d = Math.max(0.1, +(e.target as HTMLInputElement).value));
+    q('#r-smooth').onclick = () => act('Geglättet …', () => { const r = smoothSel(mesh!, sel, rep.iter); if (!r.moved) say('Auswahl ist zu klein – Ecken am Rand der Auswahl bleiben fest. Auswahl erweitern.', 'warn'); else say(`Geglättet (${rep.iter} Durchgänge, ${fmt(r.moved, 0)} Ecken).`); return r.moved ? r.mesh : null; });
+    const shift = (d: number) => { const ctx = { mesh: mesh!, click: cad.at, sel }; const a: Action = { kind: 'offsetSel', d, label: `Fläche ${fmt(Math.abs(d))} mm ${d < 0 ? 'abgesenkt' : 'angehoben'}` }; withModel(a.label + ' …', (w, M) => runSolid(w, M, a, ctx), a.label + '.'); };
+    q('#r-down').onclick = () => shift(-rep.d);
+    q('#r-up').onclick = () => shift(rep.d);
     q('#f-fill').onclick = async () => { const w = await manifold(); act('Schließe Löcher …', () => { const r = fillSmart(weld(mesh!), w.triangulate as never); say(r.holes ? `${r.holes} Rand/Ränder geschlossen${r.planar ? ' (eben)' : ''}.` : 'Keine offenen Löcher gefunden.'); return r.holes ? r.mesh : null; }); };
   }
 
@@ -413,8 +454,12 @@ export function mountEdit(root: HTMLElement) {
     if (tool === 'split') showPlane(); else if (tool === 'cad') previewShape(); else if (tool === 'cmd') showMarker(); else viewer.clearOverlays();
     msg = ''; panel();
   }));
-  function undo() { const m = history.pop(); if (!m) return false; mesh = m; nb = null; nrm = null; sel = new Uint8Array(nTri()); parts = []; viewer.show(mesh, undefined, undefined, false); if (tool === 'split') showPlane(); if (tool === 'cmd') showMarker(); say('Rückgängig gemacht.'); panel(); return true; }
+  function restore(m: IndexedMesh) { mesh = m; nb = null; nrm = null; sel = new Uint8Array(nTri()); parts = []; viewer.show(mesh, undefined, undefined, false); if (tool === 'split') showPlane(); if (tool === 'cmd') showMarker(); }
+  function redo() { const f = future.pop(); if (!f || !mesh) return false; history.push({ mesh, label: f.label }); restore(f.mesh); say(`Wiederholt: ${f.label}.`); panel(); return true; }
+  function backTo(i: number) { while (history.length > i) { const h = history.pop()!; future.push({ mesh: mesh!, label: h.label }); mesh = h.mesh; } restore(mesh!); say(i ? `Zurück zum Stand nach „${history[i - 1].label}“.` : 'Zurück zum Ausgangsmodell.'); panel(); }
+  function undo() { const h = history.pop(); if (!h) return false; future.push({ mesh: mesh!, label: h.label }); const m = h.mesh; mesh = m; nb = null; nrm = null; sel = new Uint8Array(nTri()); parts = []; viewer.show(mesh, undefined, undefined, false); if (tool === 'split') showPlane(); if (tool === 'cmd') showMarker(); say('Rückgängig gemacht.'); panel(); return true; }
   q('#e-undo').onclick = () => undo();
+  q('#e-redo').onclick = () => redo();
   q('#e-apply').onclick = async () => {
     if (!mesh || !store.model) return;
     await busy('Prüfe Ergebnis …');
@@ -434,7 +479,7 @@ export function mountEdit(root: HTMLElement) {
       viewer.setPlate(store.printer.type === 'FDM' ? store.printer.volume : [256, 256, 256]);
       const m = store.model;
       if (m && m.mesh !== lastModel && m.mesh !== source) {
-        lastModel = m.mesh; source = m.mesh; name = m.name; history.length = 0; msg = '';
+        lastModel = m.mesh; source = m.mesh; name = m.name; history.length = 0; future.length = 0; msg = '';
         setMesh(m.mesh, false, true);
       } else if (mesh) { viewer.show(mesh, undefined, undefined, false); viewer.paint(sel); if (tool === 'split') showPlane(); if (tool === 'cad') previewShape(); if (tool === 'cmd') showMarker(); panel(); }
       else panel();

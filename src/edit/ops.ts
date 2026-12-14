@@ -171,3 +171,75 @@ export function fillSmart(m: IndexedMesh, triangulate: Tri): { mesh: IndexedMesh
   tris.forEach((t, i) => { idx[m.indices.length + i * 3] = flat[t[0]]; idx[m.indices.length + i * 3 + 1] = flat[t[1]]; idx[m.indices.length + i * 3 + 2] = flat[t[2]]; });
   return { mesh: { positions: m.positions, indices: idx }, holes: loops.length, planar: true };
 }
+
+/** Ecken der Auswahl: innen = nur von ausgewählten Dreiecken benutzt (Rand bleibt fest, damit nichts aufreißt). */
+function selVerts(m: IndexedMesh, sel: Uint8Array) {
+  const nv = m.positions.length / 3, ix = m.indices;
+  const inSel = new Uint8Array(nv), outSel = new Uint8Array(nv);
+  for (let t = 0; t < sel.length; t++) for (let k = 0; k < 3; k++) (sel[t] ? inSel : outSel)[ix[t * 3 + k]] = 1;
+  return { inSel, outSel };
+}
+
+/**
+ * Auswahl eben machen: Ecken auf eine Ebene schieben (Normale = Mittel der Auswahl).
+ * where: 'fit' durch den Schwerpunkt, 'high' auf den höchsten Punkt (Mulden füllen), 'low' auf den tiefsten (Buckel abtragen).
+ */
+export function flattenSel(m: IndexedMesh, sel: Uint8Array, where: 'fit' | 'high' | 'low'): { mesh: IndexedMesh; moved: number; maxShift: number } {
+  const p = m.positions, ix = m.indices;
+  const n = [0, 0, 0], c = [0, 0, 0]; let A = 0;
+  for (let t = 0; t < sel.length; t++) if (sel[t]) {
+    const a = ix[t * 3] * 3, b = ix[t * 3 + 1] * 3, e = ix[t * 3 + 2] * 3;
+    const u = [p[b] - p[a], p[b + 1] - p[a + 1], p[b + 2] - p[a + 2]], v = [p[e] - p[a], p[e + 1] - p[a + 1], p[e + 2] - p[a + 2]];
+    const x = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const ar = Math.hypot(x[0], x[1], x[2]) / 2;
+    for (let k = 0; k < 3; k++) { n[k] += x[k] / 2; c[k] += ar * (p[a + k] + p[b + k] + p[e + k]) / 3; }
+    A += ar;
+  }
+  const nl = Math.hypot(n[0], n[1], n[2]);
+  if (A < 1e-9 || nl < 1e-9) throw new Error('Keine Fläche ausgewählt.');
+  const N = n.map((x) => x / nl), C = c.map((x) => x / A);
+  const { inSel } = selVerts(m, sel);
+  const out = new Float32Array(p);
+  let d0 = N[0] * C[0] + N[1] * C[1] + N[2] * C[2];
+  if (where !== 'fit') {
+    let hi = -Infinity, lo = Infinity;
+    for (let v = 0; v < inSel.length; v++) if (inSel[v]) { const d = N[0] * p[v * 3] + N[1] * p[v * 3 + 1] + N[2] * p[v * 3 + 2]; hi = Math.max(hi, d); lo = Math.min(lo, d); }
+    d0 = where === 'high' ? hi : lo;
+  }
+  let moved = 0, maxShift = 0;
+  for (let v = 0; v < inSel.length; v++) if (inSel[v]) {
+    const s = d0 - (N[0] * p[v * 3] + N[1] * p[v * 3 + 1] + N[2] * p[v * 3 + 2]);
+    if (Math.abs(s) < 1e-7) continue;
+    for (let k = 0; k < 3; k++) out[v * 3 + k] = p[v * 3 + k] + N[k] * s;
+    moved++; maxShift = Math.max(maxShift, Math.abs(s));
+  }
+  return { mesh: { positions: out, indices: m.indices }, moved, maxShift };
+}
+
+/** Auswahl glätten (Taubin: schrumpft kaum). Ecken am Auswahlrand bleiben fest. */
+export function smoothSel(m: IndexedMesh, sel: Uint8Array, iterations: number): { mesh: IndexedMesh; moved: number } {
+  const ix = m.indices, nv = m.positions.length / 3;
+  const { inSel, outSel } = selVerts(m, sel);
+  const free = new Uint8Array(nv);
+  let moved = 0;
+  for (let v = 0; v < nv; v++) if (inSel[v] && !outSel[v]) { free[v] = 1; moved++; }
+  // Nachbarn (nur Kanten ausgewählter Dreiecke)
+  const nbs: number[][] = [];
+  for (let t = 0; t < sel.length; t++) if (sel[t]) for (let k = 0; k < 3; k++) {
+    const a = ix[t * 3 + k], b = ix[t * 3 + ((k + 1) % 3)];
+    if (free[a]) (nbs[a] ??= []).push(b);
+    if (free[b]) (nbs[b] ??= []).push(a);
+  }
+  let cur = new Float32Array(m.positions);
+  const step = (f: number) => {
+    const nx = new Float32Array(cur);
+    for (let v = 0; v < nv; v++) if (free[v] && nbs[v]?.length) {
+      const l = nbs[v]; let sx = 0, sy = 0, sz = 0;
+      for (const u of l) { sx += cur[u * 3]; sy += cur[u * 3 + 1]; sz += cur[u * 3 + 2]; }
+      nx[v * 3] += f * (sx / l.length - cur[v * 3]); nx[v * 3 + 1] += f * (sy / l.length - cur[v * 3 + 1]); nx[v * 3 + 2] += f * (sz / l.length - cur[v * 3 + 2]);
+    }
+    cur = nx;
+  };
+  for (let i = 0; i < iterations; i++) { step(0.5); step(-0.53); }
+  return { mesh: { positions: cur, indices: m.indices }, moved };
+}
