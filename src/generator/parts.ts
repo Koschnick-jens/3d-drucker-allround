@@ -50,7 +50,7 @@ export const setFontSource = (f: () => Promise<ArrayBuffer>) => { fontSource = f
 const loadFont = () => (font ??= fontSource().then((b) => parseFont(b)));
 
 /** Text als 2D-Konturen (mm), Ursprung mittig. */
-async function textSection(w: ManifoldToplevel, text: string, size: number): Promise<CS | null> {
+export async function textSection(w: ManifoldToplevel, text: string, size: number): Promise<CS | null> {
   const f = await loadFont();
   const path = f.getPath(text, 0, 0, size);
   const contours: V2[][] = []; let cur: V2[] = []; let last: V2 = [0, 0];

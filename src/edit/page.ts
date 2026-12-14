@@ -7,6 +7,7 @@ import { toBinarySTL, to3MF, to3MFMulti } from '../io/export';
 import { download } from '../io/project3mf';
 import { mergeMeshes } from '../io/parse';
 import type { IndexedMesh } from '../mesh/types';
+import { SHAPES, shapeLocal, placeShape, modelOp, type ModelOp } from './cad';
 import { triNeighbors, triNormals, grow, growRing, deleteTris, keepTris, fillSmart, openEdges } from './ops';
 
 const fmt = (n: number, d = 1) => n.toLocaleString('de-DE', { maximumFractionDigits: d, minimumFractionDigits: d });
@@ -23,7 +24,9 @@ export function mountEdit(root: HTMLElement) {
   let nb: Int32Array | null = null, nrm: Float32Array | null = null;
   let sel = new Uint8Array(0);
   const history: IndexedMesh[] = [];
-  let tool: 'select' | 'split' = 'select';
+  let tool: 'select' | 'split' | 'cad' = 'select';
+  const cad = { shape: 'cyl', vals: {} as Record<string, Record<string, number>>, text: 'Koschi', op: 'sub' as 'add' | 'sub' | 'inter', sink: 10, rot: 0, at: null as null | { pos: [number, number, number]; n: [number, number, number] }, dir: 0 };
+  const mo = { move: [0, 0, 0], rot: [0, 0, 0], scale: [100, 100, 100], wall: 2, drain: 4 };
   let mode: SelMode = 'angle', deg = 12, radius = 5, op: 'add' | 'sub' | 'new' = 'add';
   const cut = { axis: 2 as number, pos: 0, keep: 'both' as 'both' | 'upper' | 'lower', flat: true, custom: null as null | { n: [number, number, number]; p: [number, number, number] } };
   let parts: IndexedMesh[] = [];
@@ -32,7 +35,7 @@ export function mountEdit(root: HTMLElement) {
 
   root.innerHTML = `
     <div class="toolbar">
-      <div class="seg tabs" style="margin-top:0"><button data-tool="select">Flächen auswählen</button><button data-tool="split">Teilen an Ebene</button></div>
+      <div class="seg tabs" style="margin-top:0"><button data-tool="select">Flächen auswählen</button><button data-tool="split">Teilen an Ebene</button><button data-tool="cad">Formen &amp; Werkzeuge</button></div>
       <span class="spacer"></span>
       <button id="e-undo" class="btn" disabled>↶ Rückgängig</button>
       <button id="e-apply" class="btn" disabled>Für alle Module übernehmen</button>
@@ -131,9 +134,53 @@ export function mountEdit(root: HTMLElement) {
     panel();
   }
 
+  // ---------- Formen ----------
+  const DIRS: [string, [number, number, number]][] = [['nach oben (+Z)', [0, 0, 1]], ['nach unten (−Z)', [0, 0, -1]], ['nach rechts (+X)', [1, 0, 0]], ['nach links (−X)', [-1, 0, 0]], ['nach hinten (+Y)', [0, 1, 0]], ['nach vorne (−Y)', [0, -1, 0]]];
+  const sp = () => { const d = SHAPES.find((x) => x.id === cad.shape)!; return (cad.vals[d.id] ??= Object.fromEntries(d.params.map((x) => [x.key, x.def]))); };
+  let prevSeq = 0;
+  async function previewShape() {
+    viewer.clearOverlays();
+    if (!mesh || tool !== 'cad' || !cad.at) return;
+    const my = ++prevSeq;
+    const w = await manifold();
+    const gc = gcScope(w);
+    try {
+      const body = placeShape(await shapeLocal(w, cad.shape, sp(), cad.text, cad.op === 'sub' ? 1 : 0), cad.at.pos, cad.at.n, cad.sink, cad.rot);
+      if (my === prevSeq) { viewer.clearOverlays(); viewer.addOverlay([toIndexed(body)], cad.op === 'add' ? 0x3ddc84 : cad.op === 'sub' ? 0xff4d4d : 0x3d9bff, 0.45); }
+    } catch (e) { say((e as Error).message, 'error'); }
+    gc.end();
+  }
+  async function withModel(label: string, f: (w: Awaited<ReturnType<typeof manifold>>, M: import('manifold-3d').Manifold) => Promise<import('manifold-3d').Manifold> | import('manifold-3d').Manifold, done: string) {
+    if (!mesh) return;
+    await busy(label);
+    const w = await manifold();
+    const gc = gcScope(w);
+    try {
+      const mm = new w.Mesh({ numProp: 3, vertProperties: mesh.positions, triVerts: mesh.indices });
+      mm.merge();
+      const M = gc.add(new w.Manifold(mm));
+      if (M.status() !== 'NoError') throw new Error('Das Modell ist nicht geschlossen. Erst „Löcher schließen“ oder unter Prüfen & Reparieren reparieren.');
+      const r = await f(w, M);
+      if (r.status() !== 'NoError' || r.isEmpty()) throw new Error('Ergebnis ist leer oder ungültig.');
+      const out = toIndexed(r);
+      gc.end();
+      setMesh(out, true);
+      say(done);
+      if (tool === 'cad') previewShape();
+    } catch (e) { gc.end(); say((e as Error).message, 'error'); }
+    await busy(null);
+    panel();
+  }
+
   // ---------- Auswahl ----------
   viewer.onPickTri(async (t, pos, _n, ev) => {
     if (!mesh || busyOn) return;
+    if (tool === 'cad') {
+      ensureTopo();
+      cad.at = { pos, n: [nrm![t * 3], nrm![t * 3 + 1], nrm![t * 3 + 2]] };
+      previewShape(); panel();
+      return;
+    }
     if (tool === 'split') {
       ensureTopo();
       cut.custom = { n: [nrm![t * 3], nrm![t * 3 + 1], nrm![t * 3 + 2]], p: pos };
@@ -192,6 +239,57 @@ export function mountEdit(root: HTMLElement) {
       q('#s-go').onclick = () => doSplit();
       return;
     }
+    if (tool === 'cad') {
+      const d = SHAPES.find((x) => x.id === cad.shape)!;
+      const v = sp();
+      const at = cad.at;
+      P.innerHTML = `<h3>🧊 Formen &amp; Werkzeuge</h3>${info}
+        <h4>Form einfügen</h4>
+        <div class="chips">${SHAPES.map((x) => `<button class="chip ${x.id === cad.shape ? 'on' : ''}" data-shape="${x.id}">${x.icon} ${x.name}</button>`).join('')}</div>
+        ${d.text ? `<label class="inline"><b>Text</b><input class="txt" id="c-text" maxlength="40" value="${esc(cad.text)}"></label>` : ''}
+        ${d.params.map((x) => `<label class="inline"><b>${x.label}</b><input type="number" data-sp="${x.key}" min="${x.min}" max="${x.max}" step="${x.step}" value="${v[x.key]}">${x.unit ? `<span class="muted">${x.unit}</span>` : ''}</label>`).join('')}
+        <label class="inline"><b>Wirkung</b><select id="c-op"><option value="add" ${cad.op === 'add' ? 'selected' : ''}>hinzufügen (anbauen)</option><option value="sub" ${cad.op === 'sub' ? 'selected' : ''}>abziehen (Bohrung, Tasche, Gravur)</option><option value="inter" ${cad.op === 'inter' ? 'selected' : ''}>nur Schnittmenge behalten</option></select></label>
+        <label class="inline"><b>Eintauchen</b><input type="number" id="c-sink" step="0.1" value="${cad.sink}"><span class="muted">mm in die Fläche</span></label>
+        <label class="inline"><b>Drehen um Normale</b><input type="number" id="c-rot" step="5" value="${cad.rot}"><span class="muted">°</span></label>
+        <div class="issue ${at ? 'ok' : 'warn'}">${at ? `Position ${at.pos.map((x) => fmt(x)).join(' / ')} – neu klicken zum Versetzen.` : '👉 Auf die Modelloberfläche klicken, um die Form dort zu setzen.'}</div>
+        <details><summary>Position genau eingeben</summary>
+          <label class="inline"><b>X / Y / Z</b><input type="number" step="0.1" id="c-x" value="${(at?.pos[0] ?? 0).toFixed(1)}" style="width:70px"><input type="number" step="0.1" id="c-y" value="${(at?.pos[1] ?? 0).toFixed(1)}" style="width:70px"><input type="number" step="0.1" id="c-z" value="${(at?.pos[2] ?? 0).toFixed(1)}" style="width:70px"></label>
+          <label class="inline"><b>Richtung</b><select id="c-dir">${DIRS.map((x, i) => `<option value="${i}" ${i === cad.dir ? 'selected' : ''}>${x[0]}</option>`).join('')}</select><button class="btn" id="c-set">Setzen</button></label></details>
+        <button class="btn primary" id="c-apply" ${at ? '' : 'disabled'}>Anwenden</button>
+        <p class="muted">Bohrung: Zylinder, „abziehen“, Eintauchen = Tiefe. Senkung: Kegel abziehen. Gravur: Text abziehen mit 0,6–1 mm Tiefe. Prägung: Text hinzufügen mit Eintauchen 0,2.</p>
+        <h4>Ganzes Modell</h4>
+        <label class="inline"><b>Verschieben X/Y/Z</b>${[0, 1, 2].map((i) => `<input type="number" step="0.5" data-mv="${i}" value="${mo.move[i]}" style="width:62px">`).join('')}<button class="btn" id="m-move">OK</button></label>
+        <label class="inline"><b>Drehen X/Y/Z °</b>${[0, 1, 2].map((i) => `<input type="number" step="15" data-rt="${i}" value="${mo.rot[i]}" style="width:62px">`).join('')}<button class="btn" id="m-rot">OK</button></label>
+        <label class="inline"><b>Skalieren X/Y/Z %</b>${[0, 1, 2].map((i) => `<input type="number" step="5" data-sc="${i}" value="${mo.scale[i]}" style="width:62px">`).join('')}<button class="btn" id="m-scale">OK</button></label>
+        <div class="btnrow"><button class="btn" data-mirror="0">Spiegeln X</button><button class="btn" data-mirror="1">Spiegeln Y</button><button class="btn" data-mirror="2">Spiegeln Z</button><button class="btn" id="m-bed">Aufs Bett legen</button></div>
+        <label class="inline"><b>Hohl machen</b><input type="number" id="m-wall" step="0.5" min="0.8" value="${mo.wall}" style="width:62px"><span class="muted">mm Wand,</span><input type="number" id="m-drain" step="0.5" min="0" value="${mo.drain}" style="width:62px"><span class="muted">mm Abflussloch</span><button class="btn" id="m-hollow">OK</button></label>
+        <p class="muted">Hohl machen ist vor allem für Resin gedacht (Abflussloch unten gegen Saugnapf-Effekt). Bei sehr großen Modellen (über ca. 300.000 Dreiecke) dauert es lange.</p>`;
+      P.querySelectorAll<HTMLButtonElement>('[data-shape]').forEach((b) => (b.onclick = () => { cad.shape = b.dataset.shape!; previewShape(); panel(); }));
+      const tx = root.querySelector<HTMLInputElement>('#c-text'); if (tx) tx.onchange = () => { cad.text = tx.value; previewShape(); };
+      P.querySelectorAll<HTMLInputElement>('[data-sp]').forEach((el) => (el.onchange = () => { const x = d.params.find((k) => k.key === el.dataset.sp)!; sp()[x.key] = Math.min(x.max, Math.max(x.min, +el.value)); previewShape(); }));
+      q<HTMLSelectElement>('#c-op').onchange = (e) => {
+        cad.op = (e.target as HTMLSelectElement).value as typeof cad.op;
+        // sinnvolle Eintauchtiefe vorschlagen
+        cad.sink = cad.op === 'add' ? 0.2 : (sp().z ?? sp().d ?? 10);
+        previewShape(); panel();
+      };
+      q<HTMLInputElement>('#c-sink').onchange = (e) => { cad.sink = +(e.target as HTMLInputElement).value; previewShape(); };
+      q<HTMLInputElement>('#c-rot').onchange = (e) => { cad.rot = +(e.target as HTMLInputElement).value; previewShape(); };
+      q('#c-set').onclick = () => { cad.dir = +q<HTMLSelectElement>('#c-dir').value; cad.at = { pos: [+q<HTMLInputElement>('#c-x').value, +q<HTMLInputElement>('#c-y').value, +q<HTMLInputElement>('#c-z').value], n: DIRS[cad.dir][1] }; previewShape(); panel(); };
+      q('#c-apply').onclick = () => withModel('Wende Form an …', async (w, M) => {
+        const body = placeShape(await shapeLocal(w, cad.shape, sp(), cad.text, cad.op === 'sub' ? 1 : 0), cad.at!.pos, cad.at!.n, cad.sink, cad.rot);
+        return cad.op === 'add' ? M.add(body) : cad.op === 'sub' ? M.subtract(body) : M.intersect(body);
+      }, `${d.name} ${cad.op === 'add' ? 'hinzugefügt' : cad.op === 'sub' ? 'abgezogen' : 'geschnitten'}.`);
+      const num = (sel: string) => [0, 1, 2].map((i) => +q<HTMLInputElement>(`[${sel}="${i}"]`).value) as [number, number, number];
+      const mop = (o: ModelOp, done: string) => withModel('Berechne …', (w, M) => modelOp(w, M, o), done);
+      q('#m-move').onclick = () => { const v = num('data-mv'); mo.move = v; mop({ op: 'move', v }, 'Verschoben.'); };
+      q('#m-rot').onclick = () => { const v = num('data-rt'); mo.rot = v; mop({ op: 'rotate', v }, 'Gedreht.'); };
+      q('#m-scale').onclick = () => { const v = num('data-sc'); mo.scale = v; mop({ op: 'scale', v: v.map((x) => x / 100) as [number, number, number] }, 'Skaliert.'); };
+      P.querySelectorAll<HTMLButtonElement>('[data-mirror]').forEach((b) => (b.onclick = () => mop({ op: 'mirror', axis: +b.dataset.mirror! as 0 | 1 | 2 }, 'Gespiegelt.')));
+      q('#m-bed').onclick = () => mop({ op: 'bed' }, 'Liegt jetzt auf dem Bett (Z = 0).');
+      q('#m-hollow').onclick = () => { mo.wall = Math.max(0.8, +q<HTMLInputElement>('#m-wall').value); mo.drain = Math.max(0, +q<HTMLInputElement>('#m-drain').value); mop({ op: 'hollow', wall: mo.wall, drain: mo.drain }, `Hohl gemacht (${fmt(mo.wall)} mm Wand).`); };
+      return;
+    }
     P.innerHTML = `<h3>🖱️ Flächen auswählen</h3>${info}
       <label class="inline"><b>Auswahl per Klick</b><select id="f-mode">
         <option value="angle" ${mode === 'angle' ? 'selected' : ''}>ebene Fläche (Winkel zum Startpunkt)</option>
@@ -233,7 +331,7 @@ export function mountEdit(root: HTMLElement) {
   root.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => (b.onclick = () => {
     tool = b.dataset.tool as typeof tool;
     if (tool === 'split' && mesh && !cut.custom) { const { mn, mx } = bbox(mesh); cut.pos = +((mn[cut.axis] + mx[cut.axis]) / 2).toFixed(1); }
-    if (tool === 'split') showPlane(); else viewer.clearOverlays();
+    if (tool === 'split') showPlane(); else if (tool === 'cad') previewShape(); else viewer.clearOverlays();
     msg = ''; panel();
   }));
   q('#e-undo').onclick = () => { const m = history.pop(); if (m) { mesh = m; nb = null; nrm = null; sel = new Uint8Array(nTri()); parts = []; viewer.show(mesh, undefined, undefined, false); if (tool === 'split') showPlane(); say('Rückgängig gemacht.'); panel(); } };
@@ -258,7 +356,7 @@ export function mountEdit(root: HTMLElement) {
       if (m && m.mesh !== lastModel && m.mesh !== source) {
         lastModel = m.mesh; source = m.mesh; name = m.name; history.length = 0; msg = '';
         setMesh(m.mesh, false, true);
-      } else if (mesh) { viewer.show(mesh, undefined, undefined, false); viewer.paint(sel); if (tool === 'split') showPlane(); panel(); }
+      } else if (mesh) { viewer.show(mesh, undefined, undefined, false); viewer.paint(sel); if (tool === 'split') showPlane(); if (tool === 'cad') previewShape(); panel(); }
       else panel();
     },
   };
