@@ -26,7 +26,8 @@ const STRIP_MODES: { id: StripMode; name: string }[] = [
   { id: 'chan', name: 'Kanal innen, 1,2 mm unter der Oberfläche (massive Figur)' },
   { id: 'out', name: 'offene Nut außen (2,5 mm, mit Diffusor)' },
 ];
-interface Strip { id: number; def: LightDef; a: V3; b: V3; n: V3; type: StripType; volt: Volt; mode: StripMode; path?: SurfPt[] }
+interface Strip { id: number; def: LightDef; a: V3; b: V3; n: V3; type: StripType; volt: Volt; mode: StripMode; wd: number; path?: SurfPt[] }
+const STRIP_WIDTHS = [5, 8, 10, 12, 15, 16];
 
 /** Modul „Lampenbau“: aus einer Figur eine Lampe machen. */
 export function mountLamp(root: HTMLElement) {
@@ -41,7 +42,9 @@ export function mountLamp(root: HTMLElement) {
   let floorMode: 'auto' | 'figure' | 'plinth' = 'auto', usb = false, espHolder = true, plinthUsed = false, zShift = 0;
   let usbType: UsbType = 'usbc', usbAt: { pos: V3; n: V3; rot: number } | null = null, touchW = 24, touchH = 24, xray = false;
   /** frei platzierbare Teile außer Leuchtmitteln */
-  type PartKey = 'sw' | 'usb' | 'esp' | 'plinth';
+  type PartKey = 'sw' | 'usb' | 'esp' | 'plinth' | 'shaft';
+  /** Einführschacht für LED-Streifen: senkrecht von unten (Sockel/Boden) bis zum Streifen */
+  let shaftAt: { x: number; y: number } | null = null;
   let selX: PartKey | null = null;
   let espAt: { x: number; y: number; ang: number } | null = null;
   let plinthOff: [number, number] = [0, 0], plinthMargin = 6;
@@ -61,7 +64,7 @@ export function mountLamp(root: HTMLElement) {
   let work: IndexedMesh | null = null;
   let workFor: IndexedMesh | null = null;
   let measLines: Float32Array | null = null;
-  let sType: StripType = STRIP_TYPES[0], sVolt: Volt = 12, sMode: StripMode = 'wall';
+  let sType: StripType = STRIP_TYPES[0], sVolt: Volt = 12, sMode: StripMode = 'wall', sWidth = STRIP_TYPES[0].width, sSide: 'belly' | 'back' = 'belly';
 
   root.innerHTML = `
     <div class="toolbar">
@@ -152,18 +155,18 @@ export function mountLamp(root: HTMLElement) {
   const HOLLOW_WALL = 2.4, HOLLOW_MAX_TRIS = 1500000;
   /** Ausschnitt bzw. Führung für einen Streifen. mode 'wall' liefert die Führungsrippen (werden angefügt, nicht abgezogen). */
   function stripCut(w: ManifoldToplevel, s: Strip, mode: StripMode = s.mode) {
-    const wd = s.def.strip!.width + 0.6, P = stripPath(s);
+    const wd = s.wd + 0.6, P = stripPath(s);
     if (mode === 'out') return band(w, P, wd, -1, 2.5);
     if (mode === 'chan') return band(w, P, wd, 1.2, 4.2).add(band(w, P.slice(0, 3), wd, -1, 4.2));
     return null;
   }
   function stripRibs(w: ManifoldToplevel, s: Strip) {
-    const wd = s.def.strip!.width + 0.6, P = stripPath(s);
+    const wd = s.wd + 0.6, P = stripPath(s);
     return band(w, P, 1.2, HOLLOW_WALL - 0.4, HOLLOW_WALL + 1.6, -(wd / 2 + 0.6)).add(band(w, P, 1.2, HOLLOW_WALL - 0.4, HOLLOW_WALL + 1.6, wd / 2 + 0.6));
   }
   /** Vorschau: wo der Streifen liegt. */
   function stripGhost(w: ManifoldToplevel, s: Strip) {
-    const wd = s.def.strip!.width, P = stripPath(s);
+    const wd = s.wd, P = stripPath(s);
     if (s.mode === 'out') return band(w, P, wd, -1.4, -0.2);
     if (s.mode === 'chan') return band(w, P, wd, 1.6, 2.6);
     return band(w, P, wd, HOLLOW_WALL + 0.1, HOLLOW_WALL + 1.1);
@@ -273,7 +276,18 @@ export function mountLamp(root: HTMLElement) {
     const u = USB_TYPES.find((x) => x.id === usbType)!;
     return { ...floorWallPoint(exitAng(), floorZ() + plate.t + Math.max(5, u.h / 2 + 1.5)), rot: 0 };
   }
+  /** Schacht: Lage (Vorgabe = Anfang des ersten Streifens) und Oberkante (innen unter dem nächsten Streifenpunkt). */
+  function shaftInfo() {
+    if (!strips.length) return null;
+    const xy = shaftAt ?? { x: strips[0].a[0], y: strips[0].a[1] };
+    let bestP: SurfPt | null = null, bd = Infinity, bs: Strip = strips[0];
+    for (const st of strips) for (const q of stripPath(st)) { const d = Math.hypot(q.pos[0] - xy.x, q.pos[1] - xy.y); if (d < bd) { bd = d; bestP = q; bs = st; } }
+    const dIn = bs.mode === 'out' ? 2.5 : bs.mode === 'chan' ? 2.7 : HOLLOW_WALL + 1;
+    const top = bestP ? bestP.pos[2] - bestP.n[2] * dIn : wbox().max[2];
+    return { x: xy.x, y: xy.y, top, wd: Math.max(...strips.map((x) => x.wd)), far: bd };
+  }
   function partAt(k: PartKey): { pos: V3; n: V3 } | null {
+    if (k === 'shaft') { const sh = shaftInfo(); return sh ? { pos: [sh.x, sh.y, (floorZ() + sh.top) / 2], n: [0, 0, 1] } : null; }
     if (k === 'sw') return swAt;
     if (k === 'usb') return usbAt;
     if (k === 'esp') { const e = espP(); return { pos: [e.x, e.y, floorZ() + plate.t + 1], n: [0, 0, 1] }; }
@@ -283,6 +297,7 @@ export function mountLamp(root: HTMLElement) {
     if (k === 'sw' && swAt) swAt = { pos, n };
     else if (k === 'usb' && usbAt) usbAt = { ...usbAt, pos, n };
     else if (k === 'esp') espAt = { x: pos[0], y: pos[1], ang: espP().ang };
+    else if (k === 'shaft') shaftAt = { x: pos[0], y: pos[1] };
     else if (k === 'plinth') { const b = wbox(); plinthOff = [pos[0] - (b.min[0] + b.max[0]) / 2, pos[1] - (b.min[1] + b.max[1]) / 2]; }
     result = null;
   }
@@ -297,6 +312,7 @@ export function mountLamp(root: HTMLElement) {
   function nudgePart(k: PartKey, d: V3, r?: [number, number], spin = 0) {
     if (k === 'esp') { const e = espP(); espAt = { x: e.x + d[0], y: e.y + d[1], ang: (((e.ang + spin) % 360) + 360) % 360 }; result = null; }
     else if (k === 'plinth') { plinthOff = [plinthOff[0] + d[0], plinthOff[1] + d[1]]; result = null; }
+    else if (k === 'shaft') { const sh = shaftInfo(); if (sh) shaftAt = { x: sh.x + d[0], y: sh.y + d[1] }; result = null; }
     else {
       const a = partAt(k); if (!a) return;
       setPart(k, [a.pos[0] + d[0], a.pos[1] + d[1], a.pos[2] + d[2]], r ? tilt(a.n, r) : a.n);
@@ -326,6 +342,7 @@ export function mountLamp(root: HTMLElement) {
         const b = lightBodies(w, l, 0); if (b.sock) socks.push(toIndexed(place(b.sock, l))); bulbs.push(toIndexed(place(b.bulb, l)));
       }
       for (const s of strips) st.push(toIndexed(stripGhost(w, s)));
+      if (strips.length && plateOn && !result) { const sh = shaftInfo(); if (sh && sh.top > floorZ() + 3) { const sw2 = sh.wd + 1.5; st.push(toIndexed(w.Manifold.cube([sw2, 5, sh.top - floorZ()], false).translate([sh.x - sw2 / 2, sh.y - 2.5, floorZ()]))); } }
       if (pendingA) st.push(toIndexed(w.Manifold.sphere(2, 16).translate(pendingA.pos)));
       const sb = switchBody(w) ?? (swAt && sw.id === 'touch' ? place(w.Manifold.cube([touchW, touchH, 1.6], true).translate([0, 0, -1.2 - 0.8]).add(w.Manifold.cube([6, 4, 1.2], true).translate([0, 0, -1.2 - 2.2])), swAt) : null);
       if (sb) sws.push(toIndexed(sb));
@@ -356,7 +373,7 @@ export function mountLamp(root: HTMLElement) {
   }
   function syncGizmo() {
     if (selX) {
-      const flat = selX === 'esp' || selX === 'plinth';
+      const flat = selX === 'esp' || selX === 'plinth' || selX === 'shaft';
       viewer.gizmo(result ? null : partAt(selX), flat ? 'translate' : gmode, (pos, n) => { if (!selX) return; setPart(selX, pos, flat ? [0, 0, 1] : n); ghosts(); syncGizmo(); panel(); });
       return;
     }
@@ -627,20 +644,21 @@ export function mountLamp(root: HTMLElement) {
           if (l.n[2] > 0.7) posts.push(place(w.Manifold.cylinder(L, 7, 7, 32).translate([0, 0, -l.sink - L]), l));
         }
       }
-      // LED-Streifen: Kabel vom Anfang des Verlaufs senkrecht nach unten in den Boden (Kabelrohr überbrückt Luft unter dem Bauch)
-      for (const s0 of strips.filter((x, i) => i === 0 || strips[i - 1].b !== x.a)) {
-        const d = s0.mode === 'out' ? 2.5 : s0.mode === 'chan' ? 2.7 : HOLLOW_WALL + 1.5;
-        const p0: V3 = [s0.a[0] - s0.n[0] * d, s0.a[1] - s0.n[1] * d, s0.a[2] - s0.n[2] * d];
-        const L = p0[2] - zFloor;
-        if (L > 2) {
-          cables.push(w.Manifold.cylinder(L + 0.6, 3.5, 3.5, 24).translate([p0[0], p0[1], zFloor]));
-          posts.push(w.Manifold.cylinder(L - 2, 6, 6, 24).translate([p0[0], p0[1], zFloor]));
-        }
+      // LED-Streifen: Einführschacht senkrecht von unten (Hohlraum im Boden/Sockel) bis innen an den Streifen;
+      // ein Rohr drumherum überbrückt Luft zwischen Figur und Boden (z. B. unter dem Rock)
+      let shaftCut: Manifold | null = null;
+      const sh = shaftInfo();
+      if (sh && sh.top - zFloor > 3) {
+        const L = sh.top - zFloor, sw2 = sh.wd + 1.5, sd2 = 5;
+        shaftCut = w.Manifold.cube([sw2, sd2, L + 0.8], false).translate([sh.x - sw2 / 2, sh.y - sd2 / 2, zFloor]);
+        posts.push(w.Manifold.cube([sw2 + 4, sd2 + 4, Math.max(1, L - 1.5)], false).translate([sh.x - sw2 / 2 - 2, sh.y - sd2 / 2 - 2, zFloor]));
+        if (sh.far > 12) notes.push(`Der Einführschacht steht ${fmt(sh.far, 0)} mm neben dem Streifen – mit „✋ Schacht verschieben“ näher an den Streifen setzen.`);
       }
       // Rohre und Kanäle enden an der Hohlraum-Decke (sonst stehen sie im Hohlraum bzw. stören Halter und Platte)
       const above = w.Manifold.cube([1e4, 1e4, 1e4], true).translate([0, 0, zFloor + (plateOn ? plate.t + plate.cavity - 0.5 : 0) + 5e3]);
       if (posts.length) M = M.add(w.Manifold.union(posts).intersect(above));
       if (cables.length) cuts.push(w.Manifold.union(cables).intersect(above));
+      if (shaftCut) cuts.push(shaftCut.intersect(above));
       for (const s of strips) { const c = s.mode === 'wall' ? (didHollow ? null : stripCut(w, s, 'chan')) : stripCut(w, s); if (c) cuts.push(c); }
       const sb = switchBody(w); if (sb) cuts.push(sb);
       // Touch-Sensor TTP223: Tasche von innen (1,2 mm Haut bleibt) + Klick-Rahmen mit Rastnasen
@@ -735,7 +753,7 @@ export function mountLamp(root: HTMLElement) {
       else {
         const nn: V3 = [pendingA.n[0] + n[0], pendingA.n[1] + n[1], pendingA.n[2] + n[2]]; const l = Math.hypot(...nn) || 1;
         const prev = strips[strips.length - 1];
-        const seg: Strip = { id: nextId++, def: lightDef, a: pendingA.pos, b: pos, n: nn.map((v) => v / l) as V3, type: sType, volt: sVolt, mode: sMode };
+        const seg: Strip = { id: nextId++, def: lightDef, a: pendingA.pos, b: pos, n: nn.map((v) => v / l) as V3, type: sType, volt: sVolt, mode: sMode, wd: sWidth };
         strips.push(seg); pendingA = { pos, n };
         let hint = '';
         if (sMode === 'wall' && !hollow) { hollow = true; hint += ' Figur wird dafür ausgehöhlt (Haken unter 5).'; }
@@ -778,9 +796,11 @@ export function mountLamp(root: HTMLElement) {
       ${isStrip ? '' : `<label class="inline"><b>Leuchtmittel</b><select id="l-bulb">${lightDef.bulbs.map((b) => `<option value="${b.id}" ${b.id === bulbId ? 'selected' : ''}>${b.name}</option>`).join('')}</select></label>`}
       <p class="muted">${esc(lightDef.tip)}${isStrip ? '' : ` Fassung/Modul Ø ${lightDef.sockD} × ${lightDef.sockH} mm (Richtwert).`}</p>
       ${isStrip ? `<label class="inline"><b>Streifentyp</b><select id="l-stype">${STRIP_TYPES.map((t) => `<option value="${t.id}" ${t.id === sType.id ? 'selected' : ''}>${t.name}</option>`).join('')}</select></label>
+        <label class="inline"><b>Breite</b><select id="l-swd">${[...new Set([...STRIP_WIDTHS, sType.width])].sort((a, b) => a - b).map((x) => `<option value="${x}" ${x === sWidth ? 'selected' : ''}>${x} mm${x === sType.width ? ' (typisch)' : ''}</option>`).join('')}</select><span class="muted">Streifen nachmessen – gibt es mit 5, 8, 10, 12, 15 und 16 mm</span></label>
+        <label class="inline"><b>Seite (Automatik)</b><select id="l-sside"><option value="belly" ${sSide === 'belly' ? 'selected' : ''}>Bauchseite (innen unten)</option><option value="back" ${sSide === 'back' ? 'selected' : ''}>Rücken (innen oben)</option></select></label>
         <label class="inline"><b>Spannung</b><select id="l-svolt">${sType.volts.map((v2) => `<option value="${v2}" ${v2 === sVolt ? 'selected' : ''}>${v2} V</option>`).join('')}</select></label>
         <label class="inline"><b>Einbau</b><select id="l-sin">${STRIP_MODES.map((m) => `<option value="${m.id}" ${m.id === sMode ? 'selected' : ''}>${m.name}</option>`).join('')}</select></label>
-        <table class="stats"><tr><td>Breite</td><td>${sType.width} mm (Nut ${fmt(sType.width + 0.6, 1)} mm)</td></tr><tr><td>Anschluss</td><td>${esc(sType.pins)}</td></tr>
+        <table class="stats"><tr><td>Breite</td><td>${sWidth} mm (Nut ${fmt(sWidth + 0.6, 1)} mm)</td></tr><tr><td>Anschluss</td><td>${esc(sType.pins)}</td></tr>
           <tr><td>Steuerung</td><td>${sType.addr ? 'Datenleitung – ESP32 mit WLED' : `${sType.channels} PWM-Kanal${sType.channels > 1 ? 'e' : ''} (MOSFET je Kanal oder fertiger Controller)`}</td></tr>
           <tr><td>Leistung</td><td>ca. ${fmt(sType.wPerM[sVolt] ?? 0, 1)} W/m, ${sType.ledsPerM} LEDs/m</td></tr></table>
         <p class="muted">${esc(sType.tip)}${sMode === 'wall' ? ' Innen: der Weg folgt der Figur von innen (2,4 mm Wand), zwei Rippen führen den Streifen. Figur in hellem PETG/PLA (weiß/natur) drucken, dann leuchtet sie durch. Klicke außen auf die Figur, die App legt den Weg nach innen.' : sMode === 'chan' ? ' Kanal innen: Streifen an der Öffnung einschieben, Wand darüber hell und mit 100 % Füllung drucken.' : ''}</p>` : `<label class="inline"><b>Ausrichtung</b><select id="l-up"><option value="1" ${upright ? 'selected' : ''}>senkrecht (Licht nach oben)</option><option value="0" ${upright ? '' : 'selected'}>quer zur angeklickten Fläche</option></select></label>`}
@@ -796,7 +816,8 @@ export function mountLamp(root: HTMLElement) {
           ${(l.check ?? []).map((c) => `<div class="issue ${l.level === 'error' && !c.startsWith('Fassung passt') ? 'error' : 'ok'}">${esc(c)}</div>`).join('')}
           ${l.id === sel ? editBlock(l) : `<button class="linkbtn" data-sel="${l.id}">✋ Verschieben, drehen, Maße, Messen …</button>`}
         </td><td><button class="btn" data-del="${l.id}" title="Entfernen">✕</button></td></tr>`).join('')}
-        ${strips.map((s) => `<tr><td><b>〰️ ${s.type.name}, ${s.volt} V</b> · ${s.mode === 'wall' ? 'innen an der Wand' : s.mode === 'chan' ? 'Kanal innen' : 'Nut außen'} · ${fmt(stripLen(s) / 10, 1)} cm, ca. ${fmt(sWatt(s), 1)} W${s.type.addr ? `, ${Math.round((stripLen(s) * s.type.ledsPerM) / 1000)} LEDs` : ''}</td><td><button class="btn" data-sdel="${s.id}">✕</button></td></tr>`).join('')}</table>` : ''}
+        ${strips.length && plateOn ? `<tr><td colspan="2">${pbtn('shaft', 'Einführschacht (von unten) verschieben …')}</td></tr>` : ''}
+        ${strips.map((s) => `<tr><td><b>〰️ ${s.type.name}, ${s.volt} V</b> · ${s.mode === 'wall' ? 'innen an der Wand' : s.mode === 'chan' ? 'Kanal innen' : 'Nut außen'} · ${s.wd} mm · ${fmt(stripLen(s) / 10, 1)} cm, ca. ${fmt(sWatt(s), 1)} W${s.type.addr ? `, ${Math.round((stripLen(s) * s.type.ledsPerM) / 1000)} LEDs` : ''}</td><td><button class="btn" data-sdel="${s.id}">✕</button></td></tr>`).join('')}</table>` : ''}
       <div class="btnrow"><button class="btn" id="l-check" ${lights.length ? '' : 'disabled'}>Platz, Maßstab &amp; Druckraum prüfen</button></div>
       ${scaleHint ? `<div class="issue warn">${esc(scaleHint)}</div>` : ''}
 
@@ -857,7 +878,9 @@ export function mountLamp(root: HTMLElement) {
     P.querySelectorAll<HTMLButtonElement>('[data-del]').forEach((b) => (b.onclick = () => { lights = lights.filter((l) => l.id !== +b.dataset.del!); result = null; showModel(); panel(); }));
     P.querySelectorAll<HTMLButtonElement>('[data-sdel]').forEach((b) => (b.onclick = () => { strips = strips.filter((l) => l.id !== +b.dataset.sdel!); result = null; showModel(); panel(); }));
     const ck = root.querySelector<HTMLButtonElement>('#l-check'); if (ck) ck.onclick = () => check();
-    const st = root.querySelector<HTMLSelectElement>('#l-stype'); if (st) st.onchange = () => { sType = STRIP_TYPES.find((t) => t.id === st.value)!; if (!sType.volts.includes(sVolt)) sVolt = sType.volts[sType.volts.length > 1 ? 1 : 0]; panel(); };
+    const st = root.querySelector<HTMLSelectElement>('#l-stype'); if (st) st.onchange = () => { sType = STRIP_TYPES.find((t) => t.id === st.value)!; sWidth = sType.width; if (!sType.volts.includes(sVolt)) sVolt = sType.volts[sType.volts.length > 1 ? 1 : 0]; panel(); };
+    const ssd = root.querySelector<HTMLSelectElement>('#l-sside'); if (ssd) ssd.onchange = () => { sSide = ssd.value as 'belly' | 'back'; };
+    const swd = root.querySelector<HTMLSelectElement>('#l-swd'); if (swd) swd.onchange = () => { sWidth = +swd.value; panel(); };
     const sv = root.querySelector<HTMLSelectElement>('#l-svolt'); if (sv) sv.onchange = () => { sVolt = +sv.value as Volt; panel(); };
     const si = root.querySelector<HTMLSelectElement>('#l-sin'); if (si) si.onchange = () => { sMode = si.value as StripMode; panel(); };
     const au = root.querySelector<HTMLButtonElement>('#l-auto'); if (au) au.onclick = () => autoPlace();
@@ -926,8 +949,8 @@ export function mountLamp(root: HTMLElement) {
   function snap() {
     return JSON.stringify({
       L: lights.map((l) => ({ id: l.id, d: l.def.id, b: l.bulb?.id, pos: l.pos, n: l.n, sink: l.sink, cut: l.cut, cable: l.cable, dims: l.dims })),
-      S: strips.map((x) => ({ id: x.id, d: x.def.id, a: x.a, b: x.b, n: x.n, t: x.type.id, v: x.volt, m: x.mode })),
-      sw: sw.id, swAt, usbAt, espAt, plinthOff, plinthMargin, esp, espHolder, usb, usbType, hollow, plateOn, floorMode, plate, touchW, touchH, vent, orient,
+      S: strips.map((x) => ({ id: x.id, d: x.def.id, a: x.a, b: x.b, n: x.n, t: x.type.id, v: x.volt, m: x.mode, w: x.wd })),
+      sw: sw.id, swAt, usbAt, espAt, shaftAt, plinthOff, plinthMargin, esp, espHolder, usb, usbType, hollow, plateOn, floorMode, plate, touchW, touchH, vent, orient,
     });
   }
   function updHist() {
@@ -950,9 +973,9 @@ export function mountLamp(root: HTMLElement) {
       const def = LIGHTS.find((d) => d.id === x.d)!;
       return { id: x.id, def, bulb: def.bulbs.find((b) => b.id === x.b) ?? def.bulbs[0], pos: x.pos, n: x.n, sink: x.sink, cut: x.cut, cable: x.cable, dims: { ...x.dims } };
     });
-    strips = o.S.map((x: { id: number; d: string; a: V3; b: V3; n: V3; t: string; v: Volt; m: StripMode }) => ({ id: x.id, def: LIGHTS.find((d) => d.id === x.d)!, a: x.a, b: x.b, n: x.n, type: STRIP_TYPES.find((t) => t.id === x.t)!, volt: x.v, mode: x.m }));
+    strips = o.S.map((x: { id: number; d: string; a: V3; b: V3; n: V3; t: string; v: Volt; m: StripMode; w?: number }) => ({ id: x.id, def: LIGHTS.find((d) => d.id === x.d)!, a: x.a, b: x.b, n: x.n, type: STRIP_TYPES.find((t) => t.id === x.t)!, volt: x.v, mode: x.m, wd: x.w ?? 10 }));
     sw = SWITCHES.find((x) => x.id === o.sw) ?? sw;
-    ({ swAt, usbAt, espAt, plinthOff, plinthMargin, esp, espHolder, usb, usbType, hollow, plateOn, floorMode, touchW, touchH, vent } = o);
+    ({ swAt, usbAt, espAt, shaftAt = null, plinthOff, plinthMargin, esp, espHolder, usb, usbType, hollow, plateOn, floorMode, touchW, touchH, vent } = o);
     Object.assign(plate, o.plate);
     if (JSON.stringify(orient) !== JSON.stringify(o.orient)) { orient = o.orient; work = null; }
     nextId = Math.max(nextId, ...lights.map((l) => l.id + 1), ...strips.map((x) => x.id + 1));
@@ -972,9 +995,10 @@ export function mountLamp(root: HTMLElement) {
     try { const M = await base(w); ratioFor = getWork(); const fl = measureFloor(M); ratio = fl.r; room = fl.rm; const f = footHull(M); footPoly = { polys: f.hull.toPolygons() as [number, number][][], z0: f.z0 }; } catch { /* egal */ }
     gc.end();
   }
-  /** LED-Streifen automatisch innen am Rücken: größter Innenraum (Rumpf) suchen, entlang seiner Längsachse
-   *  von innen nach oben gegen die Wand – so landet er im Rumpf, nicht auf Kopf oder Haaren. */
-  async function autoStrip(type: StripType, volt: Volt, smode: StripMode) {
+  /** LED-Streifen automatisch innen im Rumpf: größten Innenraum (Rumpf) suchen, seine Längsachse über die ganze Figur abtasten
+   *  und von innen senkrecht gegen die Wand gehen – nach unten (Bauch) oder nach oben (Rücken). Der Einführschacht kommt
+   *  ans Ende ohne Kopf (Po/Rock). */
+  async function autoStrip(type: StripType, volt: Volt, smode: StripMode, width: number, side: 'belly' | 'back') {
     const w = await manifold(); const gc = gcScope(w);
     let len = 0;
     try {
@@ -987,22 +1011,49 @@ export function mountLamp(root: HTMLElement) {
         }
       }
       if (best && best.poly.length > 2) {
-        const P = best.poly, n = P.length;
+        const P = best.poly, n = P.length, bz = best.z;
         const mx = P.reduce((s2, q) => s2 + q[0], 0) / n, my = P.reduce((s2, q) => s2 + q[1], 0) / n;
         let sxx = 0, syy = 0, sxy = 0; for (const q of P) { const x = q[0] - mx, y = q[1] - my; sxx += x * x; syy += y * y; sxy += x * y; }
         const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy), e = [Math.cos(ang), Math.sin(ang)];
-        const pr = P.map((q) => (q[0] - mx) * e[0] + (q[1] - my) * e[1]);
-        const lo = Math.min(...pr) * 0.75, hi = Math.max(...pr) * 0.75;
-        const m = getWork(), pts: SurfPt[] = [];
-        for (let k = 0; k <= 5; k++) {
-          const t = lo + ((hi - lo) * k) / 5;
-          const h = rayHit(m, [mx + e[0] * t, my + e[1] * t, best.z], [0, 0, 1], H);
-          if (h && h.n[2] > 0.2) pts.push(h);
+        const m = getWork(), sd = signedDistFn(m);
+        const corners = [[bb.min[0], bb.min[1]], [bb.max[0], bb.min[1]], [bb.min[0], bb.max[1]], [bb.max[0], bb.max[1]]].map((q) => (q[0] - mx) * e[0] + (q[1] - my) * e[1]);
+        const tmin = Math.min(...corners), tmax = Math.max(...corners);
+        type Smp = { t: number; hit: SurfPt; ridge: number };
+        const smp: (Smp | null)[] = [];
+        for (let t = tmin + 3; t <= tmax - 3; t += 5) {
+          const x = mx + e[0] * t, y = my + e[1] * t;
+          // innerer Punkt an dieser Stelle, möglichst auf Rumpfhöhe
+          let zIn: number | null = null, dz = Infinity;
+          for (let z = bb.min[2] + 2; z < bb.max[2]; z += 2) if (Math.abs(z - bz) < dz && sd([x, y, z]) > HOLLOW_WALL + 1.5) { dz = Math.abs(z - bz); zIn = z; }
+          if (zIn == null || dz > H * 0.35) { smp.push(null); continue; }
+          const hit = rayHit(m, [x, y, zIn], [0, 0, side === 'belly' ? -1 : 1], H);
+          const top = rayHit(m, [x, y, zIn], [0, 0, 1], H);
+          smp.push(hit ? { t, hit, ridge: top ? top.pos[2] : zIn } : null);
         }
-        const def = LIGHTS.find((l) => l.id === 'strip')!;
-        for (let i = 0; i + 1 < pts.length; i++) {
-          const s2: Strip = { id: nextId++, def, a: pts[i].pos, b: pts[i + 1].pos, n: pts[i].n, type, volt, mode: smode };
-          strips.push(s2); len += stripLen(s2);
+        // zusammenhängender Abschnitt um die Rumpfmitte (t ≈ 0)
+        let i0 = -1, bt = Infinity;
+        smp.forEach((q, k) => { if (q && Math.abs(q.t) < bt) { bt = Math.abs(q.t); i0 = k; } });
+        const run: Smp[] = [];
+        if (i0 >= 0) {
+          let a = i0, b = i0;
+          while (a > 0 && smp[a - 1]) a--;
+          while (b < smp.length - 1 && smp[b + 1]) b++;
+          for (let k = a; k <= b; k++) run.push(smp[k]!);
+        }
+        if (run.length >= 2) {
+          // Kopf-Ende = höhere Oberkante → Streifen läuft vom Kopf-Ende zum anderen Ende (Po/Rock), dort der Schacht
+          const third = Math.max(1, Math.floor(run.length / 3));
+          const hiA = Math.max(...run.slice(0, third).map((r) => r.ridge)), hiB = Math.max(...run.slice(-third).map((r) => r.ridge));
+          if (hiB > hiA) run.reverse();
+          const step = Math.max(1, Math.ceil(run.length / 9));
+          const pts = run.filter((_, k) => k % step === 0 || k === run.length - 1).map((r) => r.hit);
+          const def = LIGHTS.find((l) => l.id === 'strip')!;
+          for (let k = 0; k + 1 < pts.length; k++) {
+            const s2: Strip = { id: nextId++, def, a: pts[k].pos, b: pts[k + 1].pos, n: pts[k].n, type, volt, mode: smode, wd: width };
+            strips.push(s2); len += stripLen(s2);
+          }
+          const end = pts[pts.length - 1], pre = pts[Math.max(0, pts.length - 2)];
+          shaftAt = { x: end.pos[0] * 0.7 + pre.pos[0] * 0.3, y: end.pos[1] * 0.7 + pre.pos[1] * 0.3 };
         }
       }
     } catch { /* kein Weg */ }
@@ -1013,7 +1064,7 @@ export function mountLamp(root: HTMLElement) {
     if (!store.model) return;
     await busy('Bestücke automatisch …');
     restoring = true;
-    lights = []; strips = []; sel = null; selX = null; result = null; measLines = null; mode = null; pendingA = null;
+    lights = []; strips = []; shaftAt = null; sel = null; selX = null; result = null; measLines = null; mode = null; pendingA = null;
     const done: string[] = [], miss: string[] = [];
     if (store.model.mesh.indices.length / 3 <= HOLLOW_MAX_TRIS) hollow = true;
     else miss.push('Figur ist zu fein zum Aushöhlen im Browser – im Slicer 0 % Infill und 3–4 Wände einstellen');
@@ -1021,8 +1072,8 @@ export function mountLamp(root: HTMLElement) {
     const stripType = sType.volts.includes(sVolt) ? sType : STRIP_TYPES[0];
     if (chosen.strip && !chosen.column) {
       // deine Wahl: LED-Streifen → innen verlegen, kein Ring
-      const len = await autoStrip(stripType, sVolt, sMode);
-      if (len > 0) done.push(`${stripType.name}, ${sVolt} V, ${STRIP_MODES.find((x) => x.id === sMode)!.name.split(',')[0]}, entlang des Rückens (${fmt(len / 10)} cm)`);
+      const len = await autoStrip(stripType, sVolt, sMode, sWidth, sSide);
+      if (len > 0) done.push(`${stripType.name}, ${sVolt} V, ${STRIP_MODES.find((x) => x.id === sMode)!.name.split(',')[0]}, ${sSide === 'belly' ? 'an der Bauchseite' : 'am Rücken'} (${fmt(len / 10)} cm), Einführschacht von unten am Po/Rock`);
       else miss.push('Kein Weg für den LED-Streifen gefunden – bitte per Klick setzen');
     } else if (await autoPlace()) {
       done.push(`${chosen.name.replace(/ \(.*\)/, '')} im größten Innenraum`);
@@ -1034,7 +1085,7 @@ export function mountLamp(root: HTMLElement) {
         if (await autoPlace()) { done.push(`stattdessen ${lightDef.name.replace(/ \(.*\)/, '')} im größten Innenraum`); break; }
       }
       lightDef = chosen; bulbId = chosenBulb;
-      if (!lights.length) { const ft = STRIP_TYPES[0], fv: Volt = 5; const len = await autoStrip(ft, fv, 'wall'); if (len > 0) done.push(`stattdessen ${ft.name} ${fv} V innen an der Wand entlang des Rückens (${fmt(len / 10)} cm)`); }
+      if (!lights.length) { const ft = STRIP_TYPES[0], fv: Volt = 5; const len = await autoStrip(ft, fv, 'wall', ft.width, sSide); if (len > 0) done.push(`stattdessen ${ft.name} ${fv} V innen ${sSide === 'belly' ? 'an der Bauchseite' : 'am Rücken'} (${fmt(len / 10)} cm), Einführschacht von unten`); }
     }
     // Elektronik in den Boden (Fuß oder Sockel): ESP32, Buchse, Touch an der Bodenwand
     esp = true; espHolder = true; espAt = null; plateOn = true;
@@ -1059,9 +1110,10 @@ export function mountLamp(root: HTMLElement) {
   }
   function partBlock(k: PartKey) {
     const a = partAt(k); if (!a) return '';
-    const flat = k === 'esp' || k === 'plinth';
-    const title = { sw: sw.id === 'touch' ? 'Touch-Sensor' : 'Schalter', usb: `Buchse ${USB_TYPES.find((u) => u.id === usbType)!.name}`, esp: 'ESP32-C3-Halter', plinth: 'Sockel' }[k];
+    const flat = k === 'esp' || k === 'plinth' || k === 'shaft';
+    const title = { shaft: 'Einführschacht für den LED-Streifen', sw: sw.id === 'touch' ? 'Touch-Sensor' : 'Schalter', usb: `Buchse ${USB_TYPES.find((u) => u.id === usbType)!.name}`, esp: 'ESP32-C3-Halter', plinth: 'Sockel' }[k];
     const hint = {
+      shaft: 'Senkrechter Schacht von unten (Boden/Sockel, z. B. zwischen den Beinen unter dem Rock) bis innen an den Streifen. Bodenplatte abnehmen und den Streifen von unten einschieben. Nur in X/Y verschiebbar.',
       sw: 'Griff im Bild ziehen oder Pfeile nutzen. „Kippen“ richtet ihn zur Fläche aus.',
       usb: 'Der Punkt ist die Außenseite der Buchse: Öffnung 2 mm durch die Wand, dahinter Tasche für die Platine (14 mm tief). Mit „Z −“ tiefer, mit „waagerecht“ gerade zur Seite.',
       esp: 'Halteschienen auf der Bodenplatte. Passt er an der Stelle nicht, warnt die Lampe beim Erzeugen.',
