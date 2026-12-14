@@ -15,6 +15,7 @@ import { mountBuilder } from './builder/page';
 import { mountGenerator } from './generator/page';
 import { mountSlice } from './slice/page';
 import { mountConnect } from './connect/page';
+import { mountLamp } from './lamp/page';
 import { mountEdit } from './edit/page';
 import { wallThickness, type Thickness } from './mesh/thickness';
 const escH = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -51,6 +52,7 @@ const klipper = mountKlipper($('page-klipper'));
 const generator = mountGenerator($('page-generator'));
 const slice = mountSlice($('page-slice'));
 const connect = mountConnect($('page-connect'));
+const lamp = mountLamp($('page-lamp'));
 const edit = mountEdit($('page-edit'));
 mountBuilder($('page-builder'), (c) => { klipper.apply(c); if (location.hash === '#klipper') klipper.refresh(); else location.hash = '#klipper'; });
 let currentPage = '';
@@ -59,7 +61,7 @@ function route() {
   const mod = MODULES.find((m) => m.id === id) ?? MODULES[0];
   currentPage = mod.id;
   menu.querySelectorAll('a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === '#' + mod.id));
-  const pages = ['repair', 'purpose', 'filament', 'support', 'infill', 'klipper', 'builder', 'generator', 'slice', 'connect', 'edit'];
+  const pages = ['repair', 'purpose', 'filament', 'support', 'infill', 'klipper', 'builder', 'generator', 'slice', 'connect', 'edit', 'lamp'];
   for (const p of pages) $('page-' + p).hidden = mod.id !== p;
   const soon = $('page-soon');
   soon.hidden = pages.includes(mod.id);
@@ -70,6 +72,7 @@ function route() {
   if (mod.id === 'klipper') klipper.refresh();
   if (mod.id === 'slice') requestAnimationFrame(() => slice.refresh());
   if (mod.id === 'connect') requestAnimationFrame(() => connect.refresh());
+  if (mod.id === 'lamp') requestAnimationFrame(() => lamp.refresh());
   if (mod.id === 'edit') requestAnimationFrame(() => edit.refresh());
   if (mod.id === 'generator') requestAnimationFrame(() => generator.refresh());
   if (mod.id === 'repair') { printerSel.innerHTML = printerOptions(store.printer.id); viewer.setPlate(store.printer.volume); renderPanel(); }
@@ -84,7 +87,7 @@ const viewer = new Viewer($('viewer'));
 const printer = () => store.printer;
 printerSel.onchange = () => { store.setPrinter(printerSel.value); viewer.setPlate(printer().volume); renderPanel(); };
 viewer.setPlate(printer().volume);
-store.on(() => { if (currentPage === 'purpose') purpose.refresh(); if (currentPage === 'support') supports.refresh(); if (currentPage === 'infill') infill.refresh(); if (currentPage === 'repair' && objects[current]) renderPanel(); });
+store.on(() => { if (currentPage === 'purpose') purpose.refresh(); if (currentPage === 'support') supports.refresh(); if (currentPage === 'infill') infill.refresh(); if (currentPage === 'repair' && objects[current]) renderPanel(); if (currentPage === 'lamp') lamp.refresh(); });
 
 // ---------- Worker ----------
 const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
