@@ -28,5 +28,11 @@ for (const axis of [0, 1, 2] as const) {
   const ok = r.model.status() === 'NoError' && r.plate.status() === 'NoError' && r.hooks === 4 && r.model.volume() < foot.volume();
   if (!ok) fail++;
   console.log(ok ? 'ok  ' : 'FEHL', 'bodenplatte haken', r.hooks, 'platte', (r.plate.volume() / 1000).toFixed(1), 'cm³', r.warn ?? '');
+  for (const join of ['screw', 'magnet', 'lip'] as const) {
+    const q = basePlate(w, foot, { ...PLATE_DEFAULT, wall: 8, join });
+    const ok2 = q.model.status() === 'NoError' && q.plate.status() === 'NoError' && q.model.volume() < r.model.volume() + 1e6 && (join === 'lip' ? q.plate.volume() > r.plate.volume() * 0.5 : q.hooks === 4);
+    if (!ok2) fail++;
+    console.log(ok2 ? 'ok  ' : 'FEHL', 'bodenplatte', join, 'punkte', q.hooks, 'platte', (q.plate.volume() / 1000).toFixed(2), 'cm³ genus', q.plate.genus(), 'fuß genus', q.model.genus(), q.warn ?? '');
+  }
 }
 if (fail) { console.error(fail, 'Fehler'); process.exit(1); }

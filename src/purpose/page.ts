@@ -1,6 +1,6 @@
 import { store, printerOptions } from '../state';
 import { Viewer } from '../viewer';
-import { MATERIALS } from '../filament/data';
+import { MATERIALS, materialCheck } from '../filament/data';
 import { recommend, PURPOSES } from '../filament/advisor';
 import { findOrientations, applyRot, overhangTris, type Use, type LoadAxis, type OrientCandidate } from './orient';
 import { recommendSettings, type Setting } from './settings';
@@ -56,7 +56,10 @@ export function mountPurpose(root: HTMLElement) {
     const pr = store.printer;
     q<HTMLSelectElement>('#p-printer').innerHTML = printerOptions(pr.id);
     const mat = material();
-    q<HTMLSelectElement>('#p-mat').innerHTML = matsFor().map((x) => `<option value="${x.id}" ${x.id === mat?.id ? 'selected' : ''}>${x.name}${store.materialId ? '' : x.id === mat?.id ? ' (Vorschlag)' : ''}</option>`).join('');
+    const rec = MATERIALS.find((x) => x.id === autoMat());
+    q<HTMLSelectElement>('#p-mat').innerHTML = `<option value="" ${store.materialId ? '' : 'selected'}>Empfehlung${rec ? ` (${rec.name})` : ''}</option>` + matsFor().map((x) => `<option value="${x.id}" ${store.materialId && x.id === mat?.id ? 'selected' : ''}>${x.name}</option>`).join('');
+    const own = !!store.materialId && !!mat && mat.id !== rec?.id;
+    const warns = mat && store.materialId ? materialCheck(mat, { printer: store.printer, mechanical: use === 'mechanik', recommended: rec }) : [];
     q('#load-wrap').hidden = use !== 'mechanik';
     q('#p-empty').hidden = !!m;
     (q('#p-3mf') as HTMLButtonElement).disabled = !m;
@@ -78,7 +81,7 @@ export function mountPurpose(root: HTMLElement) {
       <div class="orients">${cands.map((o, i) => `<button class="orient ${i === pick ? 'on' : ''}" data-i="${i}"><b>${i === 0 ? '★ ' : ''}${o.label}</b><span>Stützfläche ${fmt(o.overhang / 100, 1)} cm² · Auflage ${fmt(o.contact / 100, 1)} cm² · Höhe ${fmt(o.height, 0)} mm</span></button>`).join('')}</div>
       <div class="issue ${fits ? 'ok' : 'error'}">${fits ? `Passt auf den ${pr.name}` : `Zu groß für den ${pr.name} in dieser Lage`} (${size.map((v) => fmt(v, 0)).join(' × ')} mm)</div>
       <p class="muted">${use === 'deko' ? 'Bewertet nach möglichst wenig Stützfläche (weniger Spuren auf der Oberfläche) und sicherem Stand.' : 'Bewertet nach großer Auflage, wenig Stützen und Schichten längs zur Hauptlast. Quer zu den Schichten ist ein Teil bis zu 50 % schwächer.'}</p>
-      ${mat ? `<h4>Material</h4><div class="issue ok"><b>${mat.name}</b>${store.materialId ? '' : ' – automatisch vorgeschlagen, oben änderbar oder im <a href="#filament">Filament-Berater</a> genauer bestimmen'}</div>` : ''}
+      ${mat ? `<h4>Material</h4><div class="issue ${warns.some((w) => w.level === 'error') ? 'error' : warns.length ? 'warn' : 'ok'}"><b>${mat.name}</b>${store.materialId ? ' – deine Wahl' : ' – automatisch vorgeschlagen, oben oder links unter „Mein Material“ änderbar, genauer im <a href="#filament">Filament-Berater</a>'}${own && rec ? `. Empfehlung wäre <b>${rec.name}</b>.` : ''}</div>${warns.map((w) => `<div class="issue ${w.level}">⚠ ${w.text}</div>`).join('')}` : ''}
       <h4>Slicer-Einstellungen (Bambu Studio / OrcaSlicer)</h4>
       ${groups.map((g) => `<div class="sgroup"><div class="sg">${g}</div>${settings.filter((s) => s.group === g).map((s) => `<div class="set"><div class="sn">${s.name}<b>${s.value}</b></div><div class="sw">${s.why}</div></div>`).join('')}</div>`).join('')}`;
     root.querySelectorAll<HTMLButtonElement>('.orient').forEach((b) => (b.onclick = () => { pick = +b.dataset.i!; show(); }));
@@ -97,7 +100,7 @@ export function mountPurpose(root: HTMLElement) {
   }));
   q<HTMLSelectElement>('#p-load').onchange = (e) => { load = (e.target as HTMLSelectElement).value as LoadAxis; compute(); };
   q<HTMLSelectElement>('#p-printer').onchange = (e) => store.setPrinter((e.target as HTMLSelectElement).value);
-  q<HTMLSelectElement>('#p-mat').onchange = (e) => store.setMaterial((e.target as HTMLSelectElement).value);
+  q<HTMLSelectElement>('#p-mat').onchange = (e) => store.setMaterial((e.target as HTMLSelectElement).value || null);
   q('#p-3mf').onclick = () => {
     if (!rotated || !store.model) return;
     // auf das Bett legen und zentrieren

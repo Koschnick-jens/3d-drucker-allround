@@ -7,10 +7,11 @@ type Fn = () => void;
 const listeners = new Set<Fn>();
 let model: Model | null = null;
 let printerId = localStorageGet('kp-printer') ?? 'p1s';
-let materialId: string | null = null;
+let materialId: string | null = localGet('kp-material');
 let rotation: number[] | null = null;
 
 function localStorageGet(k: string) { try { return sessionStorage.getItem(k); } catch { return null; } }
+function localGet(k: string) { try { return localStorage.getItem(k); } catch { return null; } }
 
 /** Gemeinsamer Zustand aller Module: aktuelles Modell, Drucker, gewähltes Material. */
 export const store = {
@@ -22,7 +23,8 @@ export const store = {
   get printer(): Printer { return PRINTERS.find((p) => p.id === printerId) ?? PRINTERS[0]; },
   setPrinter(id: string) { printerId = id; try { sessionStorage.setItem('kp-printer', id); } catch { /* egal */ } listeners.forEach((f) => f()); },
   get materialId() { return materialId; },
-  setMaterial(id: string | null) { materialId = id; listeners.forEach((f) => f()); },
+  /** Eigenes Filament/Harz (null = Empfehlung verwenden). Bleibt im Browser gespeichert. */
+  setMaterial(id: string | null) { materialId = id; try { if (id) localStorage.setItem('kp-material', id); else localStorage.removeItem('kp-material'); } catch { /* egal */ } listeners.forEach((f) => f()); },
   on(f: Fn) { listeners.add(f); },
 };
 

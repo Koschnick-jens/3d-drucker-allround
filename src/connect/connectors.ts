@@ -272,9 +272,16 @@ export function splitWithPins(w: ManifoldToplevel, model: Manifold, o: SplitOpts
 }
 
 // ---------- Bodenplatte mit Schnapphaken und Kabelkanal ----------
-export interface PlateOpts { t: number; cavity: number; wall: number; hooks: number; L: number; y: number; beta: number; cableD: number; exit: number; c: number }
+export type PlateJoin = 'snap' | 'screw' | 'magnet' | 'lip';
+export interface PlateOpts { t: number; cavity: number; wall: number; hooks: number; L: number; y: number; beta: number; cableD: number; exit: number; c: number; join?: PlateJoin }
+export const PLATE_JOINS: { id: PlateJoin; name: string; tip: string }[] = [
+  { id: 'snap', name: 'Schnapphaken', tip: 'Haken rasten in Nuten im Fuß ein – ohne Werkzeug, mit Schraubendreher wieder lösbar.' },
+  { id: 'screw', name: 'Schrauben M3 + Gewindeeinsätze', tip: 'Einschmelzmuttern M3 (Ø 4,2 × 5,7 mm) in den Fuß, Senkkopfschrauben M3 × 8 durch die Platte. Wand ≥ 8 mm.' },
+  { id: 'magnet', name: 'Magnete 6 × 2 mm', tip: 'Je ein Magnet in Fuß und Platte einkleben (Polung beachten!). Schnell abnehmbar. Wand ≥ 8 mm.' },
+  { id: 'lip', name: 'Steckrand (Klemmsitz)', tip: 'Ein umlaufender Rand an der Platte steckt stramm im Hohlraum. Einfach, hält durch Reibung.' },
+];
 export interface PlateResult { model: Manifold; plate: Manifold; hooks: number; warn: string | null }
-export const PLATE_DEFAULT: PlateOpts = { t: 3, cavity: 25, wall: 4, hooks: 4, L: 12, y: 0.7, beta: 70, cableD: 7, exit: 1, c: 0.3 };
+export const PLATE_DEFAULT: PlateOpts = { t: 3, cavity: 25, wall: 4, hooks: 4, L: 12, y: 0.7, beta: 70, cableD: 7, exit: 1, c: 0.3, join: 'snap' };
 
 function largestPoly(polys: [number, number][][]) {
   const area = (p: [number, number][]) => p.reduce((s, a, i) => { const b = p[(i + 1) % p.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0) / 2;
@@ -323,17 +330,37 @@ export function basePlate(w: ManifoldToplevel, M: Manifold, o: PlateOpts): Plate
   const hook = hookProfile(w, L, tb, o.y, o.beta, b);
   const groove = w.Manifold.cube([o.y + o.c + 0.8, b + 2 * o.c + 1, L - hs + o.c + 1]).translate([tb / 2 - 0.5, -(b + 2 * o.c + 1) / 2, hs - o.c - 0.3]);
   const hooks: Manifold[] = [], grooves: Manifold[] = [];
+  const join = o.join ?? 'snap';
   const n = Math.max(0, Math.round(o.hooks));
-  for (let k = 0; k < n; k++) {
+  if (join !== 'snap' && join !== 'lip' && o.wall < 8) warn = (warn ? warn + ' ' : '') + `Für ${join === 'screw' ? 'Gewindeeinsätze' : 'Magnete'} ist die Wand (${o.wall} mm) knapp – 8 mm oder mehr einstellen.`;
+  if (join === 'lip') {
+    // umlaufender Klemmrand, 1,6 mm stark, 4 mm hoch, sitzt mit wenig Spiel im Hohlraum
+    const outer = C.offset(-0.15, 'Round'), inner = C.offset(-1.75, 'Round');
+    if (!inner.isEmpty()) plate = plate.add(outer.subtract(inner).extrude(Math.min(4, o.cavity - 1)).translate([0, 0, z0 + o.t - 0.01]));
+  }
+  for (let k = 0; k < n && join !== 'lip'; k++) {
     const s = (per * (k + 0.5)) / n;
     const g = seg.find((x) => s >= x.s0 && s < x.s0 + x.len) ?? seg[seg.length - 1];
     const q = [g.a[0] + g.d[0] * (s - g.s0), g.a[1] + g.d[1] * (s - g.s0)];
     const nx = g.d[1], ny = -g.d[0]; // außen bei Umlauf gegen den Uhrzeigersinn
     const cx = q[0] - nx * (tb / 2 + o.c), cy = q[1] - ny * (tb / 2 + o.c);
     const mk = (zb: number): Mat4 => [nx, ny, 0, 0, -ny, nx, 0, 0, 0, 0, 1, 0, cx, cy, zb, 1];
-    hooks.push(hook.transform(mk(z0 + o.t)));
-    grooves.push(groove.transform(mk(z0 + o.t)));
+    if (join === 'snap') {
+      hooks.push(hook.transform(mk(z0 + o.t)));
+      grooves.push(groove.transform(mk(z0 + o.t)));
+      continue;
+    }
+    // Schraube/Magnet in der Mitte des Fußrings (zwischen Hohlraum und Außenkante der Platte)
+    const px = q[0] + nx * o.wall / 2, py = q[1] + ny * o.wall / 2;
+    if (join === 'screw') {
+      grooves.push(cyl(w, 6.7 + 0.5, 2.1, 2.1, 32).translate([px, py, z0 + o.t - 0.5])); // Einsatz-Tasche im Fuß
+      hooks.push(w.Manifold.union([cyl(w, o.t + 2, 1.7, 1.7, 32).translate([px, py, z0 - 1]), cyl(w, 1.8, 3.2, 1.7, 32).translate([px, py, z0 - 0.01])]));
+    } else {
+      grooves.push(cyl(w, 2.3 + 0.5, 3.1, 3.1, 32).translate([px, py, z0 + o.t - 0.5]));
+      hooks.push(cyl(w, 2.3, 3.1, 3.1, 32).translate([px, py, z0 + o.t - 2.3 + 0.01]));
+    }
   }
+  if (join === 'screw' || join === 'magnet') { if (hooks.length) plate = plate.subtract(w.Manifold.union(hooks)); cuts.push(...grooves); hooks.length = 0; grooves.length = 0; }
   if (hooks.length) { plate = w.Manifold.union([plate, ...hooks]); cuts.push(...grooves); }
   // Kabelausgang: Schlitz vom Hohlraum nach außen (0 = rechts, 1 = hinten, 2 = links, 3 = vorne)
   const cb = C.bounds(), mx = (cb.min[0] + cb.max[0]) / 2, my = (cb.min[1] + cb.max[1]) / 2;
@@ -345,5 +372,5 @@ export function basePlate(w: ManifoldToplevel, M: Manifold, o: PlateOpts): Plate
   // Platte daneben legen
   const pb = plate.boundingBox();
   const placedPlate = plate.translate([bb.max[0] + 10 - pb.min[0], 0, 0]);
-  return { model, plate: placedPlate, hooks: hooks.length, warn };
+  return { model, plate: placedPlate, hooks: join === 'snap' ? hooks.length : join === 'lip' ? 0 : n, warn };
 }

@@ -1,3 +1,4 @@
+import { MATERIALS, materialCheck, density } from './filament/data';
 import { scaleAbout, clipBack } from './mesh/xform';
 import { Viewer } from './viewer';
 
@@ -19,6 +20,7 @@ import { wallThickness, type Thickness } from './mesh/thickness';
 const escH = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const myMat = () => MATERIALS.find((m) => m.id === store.materialId) ?? null;
 const fmt = (n: number, d = 0) => n.toLocaleString('de-DE', { maximumFractionDigits: d, minimumFractionDigits: d });
 
 // ---------- Menü ----------
@@ -29,6 +31,18 @@ for (const m of MODULES) {
   a.innerHTML = `<span>${m.icon}</span>${m.title}${m.ready ? '' : '<em>bald</em>'}`;
   menu.appendChild(a);
 }
+// ---------- Eigenes Material (gilt in allen Modulen) ----------
+function renderMyMat() {
+  const sel = $<HTMLSelectElement>('my-mat');
+  const kind = store.printer.type;
+  const cur = MATERIALS.find((m) => m.id === store.materialId);
+  sel.innerHTML = `<option value="">Empfehlung verwenden</option>` + MATERIALS.filter((m) => m.kind === kind || m.id === cur?.id).map((m) => `<option value="${m.id}" ${m.id === cur?.id ? 'selected' : ''}>${m.name}</option>`).join('');
+  const warn = cur ? materialCheck(cur, { printer: store.printer }) : [];
+  $('my-mat-note').innerHTML = cur ? (warn.length ? warn.map((w) => `<span style="color:var(--${w.level === 'error' ? 'err' : 'warn'})">⚠ ${w.text}</span>`).join('<br>') : 'Wird in allen Modulen genutzt. Passt etwas nicht, kommt dort ein Hinweis.') : 'Module schlagen selbst ein passendes Material vor.';
+}
+$<HTMLSelectElement>('my-mat').onchange = (e) => store.setMaterial((e.target as HTMLSelectElement).value || null);
+store.on(renderMyMat);
+renderMyMat();
 const purpose = mountPurpose($('page-purpose'));
 const filament = mountFilament($('page-filament'), () => (location.hash = '#purpose'));
 const supports = mountSupports($('page-support'));
@@ -70,7 +84,7 @@ const viewer = new Viewer($('viewer'));
 const printer = () => store.printer;
 printerSel.onchange = () => { store.setPrinter(printerSel.value); viewer.setPlate(printer().volume); renderPanel(); };
 viewer.setPlate(printer().volume);
-store.on(() => { if (currentPage === 'purpose') purpose.refresh(); if (currentPage === 'support') supports.refresh(); if (currentPage === 'infill') infill.refresh(); });
+store.on(() => { if (currentPage === 'purpose') purpose.refresh(); if (currentPage === 'support') supports.refresh(); if (currentPage === 'infill') infill.refresh(); if (currentPage === 'repair' && objects[current]) renderPanel(); });
 
 // ---------- Worker ----------
 const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
@@ -179,7 +193,7 @@ function reportBlock(r: MeshReport) {
     <tr><td>Non-manifold edges</td><td>${r.nonManifoldEdges}</td></tr>
     <tr><td>Offene Kanten / Löcher</td><td>${r.boundaryEdges} / ${r.holes}</td></tr>
     <tr><td>Überhang > 45°</td><td>${fmt(r.area ? (r.overhangArea / r.area) * 100 : 0, 1)} %</td></tr>
-    <tr><td>Gewicht ca. (PLA 1,24 g/cm³, massiv)</td><td>${fmt((r.volume / 1000) * 1.24, 0)} g</td></tr>
+    <tr><td>Gewicht ca. (${myMat()?.name ?? 'PLA'} ${fmt(density(myMat()), 2)} g/cm³, massiv)</td><td>${fmt((r.volume / 1000) * density(myMat()), 0)} g</td></tr>
   </table>`;
 }
 

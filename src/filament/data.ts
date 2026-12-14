@@ -114,3 +114,29 @@ export const NOZZLE_RULES = [
   { d: '0,8 mm', layer: '0,24–0,56 mm', use: 'Große, robuste Teile', note: 'Sehr schnell, braucht hohen Volumenfluss.' },
   { d: '1,0 mm', layer: '0,3–0,7 mm', use: 'Sehr große Teile, Vasen', note: 'Nur mit High-Flow-Hotend, nicht ab Werk für P1S/K1 Max.' },
 ];
+
+/** Dichte in g/cm³ (Richtwerte der Hersteller). */
+export const DENSITY: Record<string, number> = { pla: 1.24, 'pla-silk': 1.24, 'pla-cf': 1.29, petg: 1.27, 'petg-cf': 1.3, abs: 1.04, asa: 1.07, tpu: 1.21, pc: 1.2, 'pa-cf': 1.2, 'resin-std': 1.15, 'resin-abs': 1.15, 'resin-ww': 1.12, 'resin-tough': 1.15, 'resin-flex': 1.1 };
+export const density = (m?: Material | null) => (m ? DENSITY[m.id] ?? 1.24 : 1.24);
+
+export interface MatCheckCtx { maxTemp?: number; outdoor?: boolean; mechanical?: boolean; flexible?: boolean; printer?: { type: string; enclosed: boolean; hardenedNozzleStock?: boolean; maxNozzle?: number; maxBed?: number; name: string }; recommended?: Material | null; heatSource?: string }
+/** Prüft ein selbst gewähltes Material gegen den Einsatz und liefert Warnungen (leer = passt). */
+export function materialCheck(m: Material, c: MatCheckCtx): { level: 'warn' | 'error'; text: string }[] {
+  const out: { level: 'warn' | 'error'; text: string }[] = [];
+  const pr = c.printer;
+  if (pr && pr.type !== m.kind) out.push({ level: 'error', text: `${m.name} ist ${m.kind === 'Resin' ? 'Resin' : 'Filament'} – der ${pr.name} druckt ${pr.type === 'Resin' ? 'Resin' : 'Filament'}.` });
+  if (c.maxTemp != null) {
+    if (m.hdt <= c.maxTemp) out.push({ level: 'error', text: `Wird zu heiß: ${m.name} wird ab ca. ${m.hdt} °C weich, erwartet sind bis ${Math.round(c.maxTemp)} °C${c.heatSource ? ` (${c.heatSource})` : ''}. Teil kann sich verformen oder schmelzen.` });
+    else if (m.hdt < c.maxTemp + 15) out.push({ level: 'warn', text: `Knapp: ${m.name} wird ab ca. ${m.hdt} °C weich, erwartet sind bis ${Math.round(c.maxTemp)} °C${c.heatSource ? ` (${c.heatSource})` : ''}. Weniger als 15 °C Reserve – bei Dauerwärme kann es sich langsam verziehen.` });
+  }
+  if (c.outdoor && m.uv < 3) out.push({ level: 'warn', text: `${m.name} ist nicht UV-beständig – draußen wird es spröde und bleicht aus (besser ASA).` });
+  if (c.mechanical && c.recommended && m.strength + m.creep < c.recommended.strength + c.recommended.creep - 2) out.push({ level: 'warn', text: `Für Belastung deutlich schwächer als die Empfehlung ${c.recommended.name}.` });
+  if (c.flexible && m.flex < 3) out.push({ level: 'warn', text: `${m.name} ist steif – für biegsame Teile TPU nehmen.` });
+  if (pr && m.kind === 'FDM') {
+    if (m.abrasive && !pr.hardenedNozzleStock) out.push({ level: 'warn', text: `${m.name} braucht eine gehärtete Düse ab 0,6 mm – der ${pr.name} hat ab Werk keine.` });
+    if (m.needsEnclosure && !pr.enclosed) out.push({ level: 'warn', text: `${m.name} braucht einen geschlossenen Bauraum (Verzug, Risse).` });
+    if (m.nozzle && pr.maxNozzle && m.nozzle[0] > pr.maxNozzle) out.push({ level: 'error', text: `${m.name} braucht mindestens ${m.nozzle[0]} °C Düse – der ${pr.name} schafft nur ${pr.maxNozzle} °C.` });
+    if (m.bed && pr.maxBed && m.bed[0] > pr.maxBed) out.push({ level: 'warn', text: `${m.name} will ${m.bed[0]} °C Bett – der ${pr.name} schafft ${pr.maxBed} °C.` });
+  }
+  return out;
+}
