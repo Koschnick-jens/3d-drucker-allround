@@ -3,6 +3,7 @@ import { LIGHTS, SWITCHES, VENTS, SAFETY, STRIP_TYPES, controlPlan, partTemp, ty
 import { frame, basePlate, addPlinth, footRatio, footHull, PLATE_DEFAULT, PLATE_JOINS, USB_TYPES, joinText, type PlateOpts, type PlateJoin, type UsbType } from '../connect/connectors';
 import { makeGuide, makeEsphome, wireFor, priceOf, eur, PRICE_DATE, type GuideCtx } from './guide';
 import { modelOp } from '../edit/cad';
+import { surfacePath, closestSurface, type SurfPt } from './surface';
 import { manifold, toIndexed, gcScope } from '../wasm';
 import { mergeMeshes } from '../io/parse';
 import { Viewer } from '../viewer';
@@ -19,7 +20,13 @@ const fmt = (n: number, d = 0) => n.toLocaleString('de-DE', { maximumFractionDig
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 interface Light { id: number; def: LightDef; bulb: Bulb; pos: V3; n: V3; sink: number; cut: boolean; cable: boolean; check?: string[]; level?: 'ok' | 'warn' | 'error'; gap?: number; dims: { sockD: number; sockH: number; bulbD: number; bulbL: number; colD: number; colH: number }; meas?: { h: number; free: number; per: number; need: number; mat: boolean }[] }
-interface Strip { id: number; def: LightDef; a: V3; b: V3; n: V3; type: StripType; volt: Volt; inner: boolean }
+type StripMode = 'wall' | 'chan' | 'out';
+const STRIP_MODES: { id: StripMode; name: string }[] = [
+  { id: 'wall', name: 'innen an der Wand, mit Führung (Figur wird ausgehöhlt)' },
+  { id: 'chan', name: 'Kanal innen, 1,2 mm unter der Oberfläche (massive Figur)' },
+  { id: 'out', name: 'offene Nut außen (2,5 mm, mit Diffusor)' },
+];
+interface Strip { id: number; def: LightDef; a: V3; b: V3; n: V3; type: StripType; volt: Volt; mode: StripMode; path?: SurfPt[] }
 
 /** Modul „Lampenbau“: aus einer Figur eine Lampe machen. */
 export function mountLamp(root: HTMLElement) {
@@ -54,12 +61,15 @@ export function mountLamp(root: HTMLElement) {
   let work: IndexedMesh | null = null;
   let workFor: IndexedMesh | null = null;
   let measLines: Float32Array | null = null;
-  let sType: StripType = STRIP_TYPES[0], sVolt: Volt = 12, sInner = false;
+  let sType: StripType = STRIP_TYPES[0], sVolt: Volt = 12, sMode: StripMode = 'wall';
 
   root.innerHTML = `
     <div class="toolbar">
       <b>💡 Lampenbau</b><span class="muted" style="margin-left:10px">Leuchtmittel setzen, prüfen, Lampe erzeugen</span>
       <span class="spacer"></span>
+      <button id="l-undo" class="btn" title="Einen Schritt zurück – erzeugte Varianten bleiben gespeichert" disabled>↶ Zurück</button>
+      <span id="l-hpos" class="muted" style="min-width:64px;text-align:center"></span>
+      <button id="l-redo" class="btn" title="Einen Schritt vor" disabled>Vor ↷</button>
       <label class="btn" title="Figur durchsichtig, Innenteile sichtbar"><input type="checkbox" id="l-xray" style="margin-right:6px">Röntgen</label>
       <button id="l-guide" class="btn" title="Aufbau, Stückliste, Kabelquerschnitt">📄 Anleitung</button>
       <button id="l-yaml" class="btn" title="ESPHome-Konfiguration für den ESP32-C3">⬇ ESP-Programm</button>
@@ -119,21 +129,44 @@ export function mountLamp(root: HTMLElement) {
     const zmin = M.boundingBox().min[2];
     return l.n[2] > 0.7 ? Math.max(5, l.pos[2] - l.sink - zmin + 1) : 40;
   }
-  function stripGroove(w: ManifoldToplevel, s: Strip, depth = 2.5) {
-    const wd = s.def.strip!.width + 0.6, n = s.n;
-    let x = [s.b[0] - s.a[0], s.b[1] - s.a[1], s.b[2] - s.a[2]];
-    const len = Math.hypot(x[0], x[1], x[2]);
-    const dn = x[0] * n[0] + x[1] * n[1] + x[2] * n[2];
-    x = [x[0] - dn * n[0], x[1] - dn * n[1], x[2] - dn * n[2]];
-    const xl = Math.hypot(x[0], x[1], x[2]) || 1; x = x.map((v) => v / xl);
-    const y = [n[1] * x[2] - n[2] * x[1], n[2] * x[0] - n[0] * x[2], n[0] * x[1] - n[1] * x[0]];
-    const T = [x[0], x[1], x[2], 0, y[0], y[1], y[2], 0, n[0], n[1], n[2], 0, s.a[0], s.a[1], s.a[2], 1] as Mat4;
-    if (!s.inner) return w.Manifold.cube([len + wd, wd, depth + 1]).translate([-wd / 2, -wd / 2, -depth]).transform(T);
-    // geschlossener Kanal 1,2 mm unter der Oberfläche (3 mm hoch) + Einführ-Öffnung am Anfang
-    const skin = 1.2, hc = 3;
-    const ch = w.Manifold.cube([len + wd, wd, hc]).translate([-wd / 2, -wd / 2, -skin - hc]);
-    const slot = w.Manifold.cube([6, wd, skin + hc + 1]).translate([-wd / 2, -wd / 2, -skin - hc]);
-    return ch.add(slot).transform(T);
+  /** Weg des Streifens auf der Oberfläche (folgt der Figur). */
+  function stripPath(s: Strip) { if (!s.path) s.path = surfacePath(getWork(), s.a, s.b); return s.path; }
+  /** Band entlang des Weges: Breite quer zum Weg (Mitte offW), Tiefe d0..d1 nach innen (gegen die Außennormale). */
+  function band(w: ManifoldToplevel, pts: SurfPt[], width: number, d0: number, d1: number, offW = 0) {
+    const segs: Manifold[] = [];
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const P = pts[i], Q = pts[i + 1];
+      const dir = [Q.pos[0] - P.pos[0], Q.pos[1] - P.pos[1], Q.pos[2] - P.pos[2]];
+      if (Math.hypot(dir[0], dir[1], dir[2]) < 0.05) continue;
+      const corners: V3[] = [];
+      for (const R of [P, Q]) {
+        const n = R.n, dn = dir[0] * n[0] + dir[1] * n[1] + dir[2] * n[2];
+        let t = [dir[0] - dn * n[0], dir[1] - dn * n[1], dir[2] - dn * n[2]]; const tl = Math.hypot(t[0], t[1], t[2]) || 1; t = t.map((v) => v / tl);
+        const bv = [n[1] * t[2] - n[2] * t[1], n[2] * t[0] - n[0] * t[2], n[0] * t[1] - n[1] * t[0]];
+        for (const wo of [offW - width / 2, offW + width / 2]) for (const d of [d0, d1]) corners.push([R.pos[0] + bv[0] * wo - n[0] * d, R.pos[1] + bv[1] * wo - n[1] * d, R.pos[2] + bv[2] * wo - n[2] * d]);
+      }
+      segs.push(w.Manifold.hull(corners));
+    }
+    return segs.length ? w.Manifold.union(segs) : w.Manifold.sphere(0.01, 4);
+  }
+  const HOLLOW_WALL = 2.4;
+  /** Ausschnitt bzw. Führung für einen Streifen. mode 'wall' liefert die Führungsrippen (werden angefügt, nicht abgezogen). */
+  function stripCut(w: ManifoldToplevel, s: Strip, mode: StripMode = s.mode) {
+    const wd = s.def.strip!.width + 0.6, P = stripPath(s);
+    if (mode === 'out') return band(w, P, wd, -1, 2.5);
+    if (mode === 'chan') return band(w, P, wd, 1.2, 4.2).add(band(w, P.slice(0, 3), wd, -1, 4.2));
+    return null;
+  }
+  function stripRibs(w: ManifoldToplevel, s: Strip) {
+    const wd = s.def.strip!.width + 0.6, P = stripPath(s);
+    return band(w, P, 1.2, HOLLOW_WALL - 0.4, HOLLOW_WALL + 1.6, -(wd / 2 + 0.6)).add(band(w, P, 1.2, HOLLOW_WALL - 0.4, HOLLOW_WALL + 1.6, wd / 2 + 0.6));
+  }
+  /** Vorschau: wo der Streifen liegt. */
+  function stripGhost(w: ManifoldToplevel, s: Strip) {
+    const wd = s.def.strip!.width, P = stripPath(s);
+    if (s.mode === 'out') return band(w, P, wd, -1.4, -0.2);
+    if (s.mode === 'chan') return band(w, P, wd, 1.6, 2.6);
+    return band(w, P, wd, HOLLOW_WALL + 0.1, HOLLOW_WALL + 1.1);
   }
   function switchBody(w: ManifoldToplevel) {
     if (!swAt || sw.shape === 'none' || sw.depth <= 0 || sw.id === 'touch') return null;
@@ -272,9 +305,9 @@ export function mountLamp(root: HTMLElement) {
         if (l.def.column) { socks.push(toIndexed(place(columnPart(w, l), l))); continue; }
         const b = lightBodies(w, l, 0); if (b.sock) socks.push(toIndexed(place(b.sock, l))); bulbs.push(toIndexed(place(b.bulb, l)));
       }
-      for (const s of strips) st.push(toIndexed(s.inner ? stripGroove(w, s) : stripGroove(w, s, 0.2).translate([s.n[0] * 1.2, s.n[1] * 1.2, s.n[2] * 1.2])));
+      for (const s of strips) st.push(toIndexed(stripGhost(w, s)));
       if (pendingA) st.push(toIndexed(w.Manifold.sphere(2, 16).translate(pendingA.pos)));
-      const sb = switchBody(w) ?? (swAt && sw.id === 'touch' ? place(w.Manifold.cube([sw.a, sw.b, 2], true), swAt) : null);
+      const sb = switchBody(w) ?? (swAt && sw.id === 'touch' ? place(w.Manifold.cube([touchW, touchH, 1.6], true).translate([0, 0, -1.2 - 0.8]).add(w.Manifold.cube([6, 4, 1.2], true).translate([0, 0, -1.2 - 2.2])), swAt) : null);
       if (sb) sws.push(toIndexed(sb));
       if (usb && usbAt) sws.push(toIndexed(usbBody(w, true)));
       const parts: IndexedMesh[] = [];
@@ -503,7 +536,13 @@ export function mountLamp(root: HTMLElement) {
   function heat() {
     const rows: { name: string; src: number; part: number }[] = [];
     for (const l of lights) rows.push({ name: `${l.def.name} – ${l.bulb.name}${l.def.column ? ` (${fmt(colLen(l) / 10)} cm Streifen, ${fmt(colWatt(l), 1)} W)` : ''}`, src: l.bulb.temp, part: partTemp(l.bulb.temp, l.def.column ? 3 : l.gap ?? (l.cut ? 0.4 : 5), vent) });
-    for (const s of strips) rows.push({ name: `LED-Streifen ${s.type.name} ${s.volt} V (${fmt(stripLen(s) / 10, 0)} cm)`, src: s.type.tempFull, part: partTemp(s.type.tempFull, s.inner ? 0 : 0, vent) });
+    for (const s of strips) {
+      // tempFull gilt für ca. 14,4 W/m; schwächere Streifen (z. B. 5 V einfarbig 6 W/m) werden deutlich weniger warm,
+      // die Wärme verteilt sich über die Länge – Belüftungs-Zuschlag deshalb ebenfalls anteilig
+      const f = Math.min(1.5, Math.max(0.3, (sWatt(s) / Math.max(0.01, stripLen(s) / 1000)) / 14.4));
+      const src = 25 + (s.type.tempFull - 25) * f;
+      rows.push({ name: `LED-Streifen ${s.type.name} ${s.volt} V (${fmt(stripLen(s) / 10, 0)} cm, ${fmt(sWatt(s), 1)} W)`, src, part: src + [0, 10, 25][vent] * f });
+    }
     const max = rows.reduce((m, r) => Math.max(m, r.part), 0);
     const fdm = MATERIALS.filter((m) => m.kind === 'FDM' && !m.abrasive);
     const order = ['pla', 'petg', 'asa', 'abs', 'pc'];
@@ -522,10 +561,16 @@ export function mountLamp(root: HTMLElement) {
       const notes: string[] = [];
       // Boden: eigene Standfläche zu klein (liegende Figur, Füße) → Sockel unter der Figur
       plinthUsed = plateOn && (floorMode === 'plinth' || (floorMode === 'auto' && footRatio(M) < 0.12));
+      let didHollow = false;
       if (hollow) {
         if (store.model.mesh.indices.length / 3 > 300000) notes.push('Nicht ausgehöhlt: Modell ist für den Browser zu fein – im Slicer 0 % Infill und 3–4 Wände einstellen, wirkt genauso.');
-        else { await busy('Höhle die Figur aus …'); M = modelOp(w, M, { op: 'hollow', wall: 2.4, drain: 0 }); }
+        else { await busy('Höhle die Figur aus …'); M = modelOp(w, M, { op: 'hollow', wall: HOLLOW_WALL, drain: 0 }); didHollow = true; }
       }
+      // LED-Führung innen an der Wand (nur bei ausgehöhlter Figur, sonst Kanal unter der Oberfläche)
+      const ribs: Manifold[] = [];
+      for (const s of strips) if (s.mode === 'wall' && didHollow) ribs.push(stripRibs(w, s));
+      if (strips.some((s) => s.mode === 'wall') && !didHollow) notes.push('LED-Streifen „innen an der Wand“: Figur ist nicht ausgehöhlt – stattdessen Kanal 1,2 mm unter der Oberfläche.');
+      if (ribs.length) M = M.add(w.Manifold.union(ribs));
       let zFloor = M.boundingBox().min[2];
       if (plinthUsed) {
         await busy('Sockel unter der Figur …');
@@ -553,7 +598,7 @@ export function mountLamp(root: HTMLElement) {
       const above = w.Manifold.cube([1e4, 1e4, 1e4], true).translate([0, 0, zFloor + (plateOn ? plate.t + plate.cavity - 0.5 : 0) + 5e3]);
       if (posts.length) M = M.add(w.Manifold.union(posts).intersect(above));
       if (cables.length) cuts.push(w.Manifold.union(cables).intersect(above));
-      for (const s of strips) cuts.push(stripGroove(w, s));
+      for (const s of strips) { const c = s.mode === 'wall' ? (didHollow ? null : stripCut(w, s, 'chan')) : stripCut(w, s); if (c) cuts.push(c); }
       const sb = switchBody(w); if (sb) cuts.push(sb);
       // Touch-Sensor TTP223: Tasche von innen (1,2 mm Haut bleibt) + Klick-Rahmen mit Rastnasen
       let touchFrame: Manifold | null = null;
@@ -601,6 +646,7 @@ export function mountLamp(root: HTMLElement) {
       if (extra.length && zShift) for (let i = 0; i < extra.length; i++) { const p = new Float32Array(extra[i].positions); for (let k = 2; k < p.length; k += 3) p[k] += zShift; extra[i] = { positions: p, indices: extra[i].indices }; }
       result = { model: toIndexed(M), plate: plateM ? toIndexed(plateM) : null, extra };
       say(`Lampe erzeugt: ${lights.length} Leuchtmittel, ${strips.length} LED-Streifen${sb ? ', Schalter-Ausschnitt' : ''}${plateOn ? `, Bodenplatte (${PLATE_JOINS.find((j) => j.id === plate.join)!.name})` : ''}.${pw ? ' ' + pw : ''}`, pw ? 'warn' : 'ok');
+      if (result) { built.set(snap(), { result, zShift, plinthUsed, msg, lvl: msgLevel }); if (built.size > 12) built.delete(built.keys().next().value!); }
     } catch (e) { say((e as Error).message, 'error'); }
     gc.end();
     await busy(null);
@@ -646,9 +692,10 @@ export function mountLamp(root: HTMLElement) {
       else {
         const nn: V3 = [pendingA.n[0] + n[0], pendingA.n[1] + n[1], pendingA.n[2] + n[2]]; const l = Math.hypot(...nn) || 1;
         const prev = strips[strips.length - 1];
-        const seg: Strip = { id: nextId++, def: lightDef, a: pendingA.pos, b: pos, n: nn.map((v) => v / l) as V3, type: sType, volt: sVolt, inner: sInner };
+        const seg: Strip = { id: nextId++, def: lightDef, a: pendingA.pos, b: pos, n: nn.map((v) => v / l) as V3, type: sType, volt: sVolt, mode: sMode };
         strips.push(seg); pendingA = { pos, n };
         let hint = '';
+        if (sMode === 'wall' && !hollow) { hollow = true; hint += ' Figur wird dafür ausgehöhlt (Haken unter 5).'; }
         if (prev && prev.b === seg.a) {
           const u = prev.b.map((v, i) => v - prev.a[i]), v2 = seg.b.map((v, i) => v - seg.a[i]);
           const cos = (u[0] * v2[0] + u[1] * v2[1] + u[2] * v2[2]) / ((Math.hypot(...u) * Math.hypot(...v2)) || 1);
@@ -657,7 +704,7 @@ export function mountLamp(root: HTMLElement) {
         if (stripLen(seg) < 10) hint += ' Abschnitt sehr kurz (< 10 mm).';
         say(`Abschnitt gesetzt (${fmt(stripLen(seg), 0)} mm). Nächsten Punkt anklicken oder „Fertig“.${hint}`, hint ? 'warn' : 'ok');
       }
-    } else if (mode === 'switch') { swAt = { pos, n }; mode = null; selX = 'sw'; sel = null; say(`${sw.name} gesetzt – mit Griff oder Pfeilen genau ausrichten.`); }
+    } else if (mode === 'switch') { swAt = { pos, n }; mode = null; selX = 'sw'; sel = null; const ho = sw.id === 'touch' && !hollow; if (ho) hollow = true; say(sw.id === 'touch' ? `Touch-Sensor gesetzt: er sitzt innen an der Wand (1,2 mm Haut bleibt außen), du berührst die Figur an dieser Stelle.${ho ? ' Figur wird dafür ausgehöhlt (Haken unter 5).' : ''} Mit Griff oder Pfeilen genau ausrichten.` : `${sw.name} gesetzt – mit Griff oder Pfeilen genau ausrichten.`); }
     else if (mode === 'usb') { usbAt = { pos, n, rot: 0 }; usb = true; mode = null; selX = 'usb'; sel = null; say('Buchse gesetzt: die Öffnung geht hier 2 mm durch die Wand, dahinter eine Tasche für die Buchsen-Platine. Mit Griff oder Pfeilen genau ausrichten.'); }
     result = null;
     showModel(); panel();
@@ -689,13 +736,14 @@ export function mountLamp(root: HTMLElement) {
       <p class="muted">${esc(lightDef.tip)}${isStrip ? '' : ` Fassung/Modul Ø ${lightDef.sockD} × ${lightDef.sockH} mm (Richtwert).`}</p>
       ${isStrip ? `<label class="inline"><b>Streifentyp</b><select id="l-stype">${STRIP_TYPES.map((t) => `<option value="${t.id}" ${t.id === sType.id ? 'selected' : ''}>${t.name}</option>`).join('')}</select></label>
         <label class="inline"><b>Spannung</b><select id="l-svolt">${sType.volts.map((v2) => `<option value="${v2}" ${v2 === sVolt ? 'selected' : ''}>${v2} V</option>`).join('')}</select></label>
-        <label class="inline"><b>Einbau</b><select id="l-sin"><option value="0" ${sInner ? '' : 'selected'}>offene Nut außen (2,5 mm, mit Diffusor)</option><option value="1" ${sInner ? 'selected' : ''}>Kanal innen, 1,2 mm unter der Oberfläche</option></select></label>
+        <label class="inline"><b>Einbau</b><select id="l-sin">${STRIP_MODES.map((m) => `<option value="${m.id}" ${m.id === sMode ? 'selected' : ''}>${m.name}</option>`).join('')}</select></label>
         <table class="stats"><tr><td>Breite</td><td>${sType.width} mm (Nut ${fmt(sType.width + 0.6, 1)} mm)</td></tr><tr><td>Anschluss</td><td>${esc(sType.pins)}</td></tr>
           <tr><td>Steuerung</td><td>${sType.addr ? 'Datenleitung – ESP32 mit WLED' : `${sType.channels} PWM-Kanal${sType.channels > 1 ? 'e' : ''} (MOSFET je Kanal oder fertiger Controller)`}</td></tr>
           <tr><td>Leistung</td><td>ca. ${fmt(sType.wPerM[sVolt] ?? 0, 1)} W/m, ${sType.ledsPerM} LEDs/m</td></tr></table>
-        <p class="muted">${esc(sType.tip)}${sInner ? ' Kanal innen: Streifen an der Öffnung einschieben, Wand darüber in hellem PLA/PETG (weiß/natur) mit 100 % Füllung drucken, damit es gleichmäßig durchscheint.' : ''}</p>` : `<label class="inline"><b>Ausrichtung</b><select id="l-up"><option value="1" ${upright ? 'selected' : ''}>senkrecht (Licht nach oben)</option><option value="0" ${upright ? '' : 'selected'}>quer zur angeklickten Fläche</option></select></label>`}
+        <p class="muted">${esc(sType.tip)}${sMode === 'wall' ? ' Innen: der Weg folgt der Figur von innen (2,4 mm Wand), zwei Rippen führen den Streifen. Figur in hellem PETG/PLA (weiß/natur) drucken, dann leuchtet sie durch. Klicke außen auf die Figur, die App legt den Weg nach innen.' : sMode === 'chan' ? ' Kanal innen: Streifen an der Öffnung einschieben, Wand darüber hell und mit 100 % Füllung drucken.' : ''}</p>` : `<label class="inline"><b>Ausrichtung</b><select id="l-up"><option value="1" ${upright ? 'selected' : ''}>senkrecht (Licht nach oben)</option><option value="0" ${upright ? '' : 'selected'}>quer zur angeklickten Fläche</option></select></label>`}
       <p class="muted">Tipp: Rechtsklick auf die Figur → „Leuchtmittel hier setzen“ oder „Diese Fläche als Boden“.</p>
       ${isStrip ? '' : '<button class="btn" id="l-auto" title="Sucht im Inneren die Stelle mit dem meisten Platz">📍 Platz automatisch finden</button>'}
+      <button class="btn" id="l-fill" title="Stellt Leuchtmittel, ESP32, Buchse und Touch zusammen und schlägt Positionen vor – danach alles frei änderbar">🪄 Automatisch bestücken</button>
       <button class="btn ${mode === 'light' || mode === 'strip' ? 'primary' : ''}" id="l-place">${mode === 'light' ? '👉 Jetzt auf die Figur klicken …' : mode === 'strip' ? (pendingA ? '✓ Fertig (Verlauf abschließen)' : '👉 Anfang anklicken …') : isStrip ? 'Verlauf setzen (Punkte anklicken)' : 'Setzen: auf die Figur klicken'}</button>
       ${lights.length || strips.length ? `<table class="stats">${lights.map((l) => `<tr><td><b>${l.def.icon} ${l.def.name}</b> · ${esc(l.bulb.name)}<br>
           <label class="muted">versenkt <input type="number" data-sink="${l.id}" value="${l.sink}" min="0" max="80" step="1" style="width:56px"> mm</label>
@@ -705,7 +753,7 @@ export function mountLamp(root: HTMLElement) {
           ${(l.check ?? []).map((c) => `<div class="issue ${l.level === 'error' && !c.startsWith('Fassung passt') ? 'error' : 'ok'}">${esc(c)}</div>`).join('')}
           ${l.id === sel ? editBlock(l) : `<button class="linkbtn" data-sel="${l.id}">✋ Verschieben, drehen, Maße, Messen …</button>`}
         </td><td><button class="btn" data-del="${l.id}" title="Entfernen">✕</button></td></tr>`).join('')}
-        ${strips.map((s) => `<tr><td><b>〰️ ${s.type.name}, ${s.volt} V</b> · ${s.inner ? 'Kanal innen' : 'Nut außen'} · ${fmt(stripLen(s) / 10, 1)} cm, ca. ${fmt(sWatt(s), 1)} W${s.type.addr ? `, ${Math.round((stripLen(s) * s.type.ledsPerM) / 1000)} LEDs` : ''}</td><td><button class="btn" data-sdel="${s.id}">✕</button></td></tr>`).join('')}</table>` : ''}
+        ${strips.map((s) => `<tr><td><b>〰️ ${s.type.name}, ${s.volt} V</b> · ${s.mode === 'wall' ? 'innen an der Wand' : s.mode === 'chan' ? 'Kanal innen' : 'Nut außen'} · ${fmt(stripLen(s) / 10, 1)} cm, ca. ${fmt(sWatt(s), 1)} W${s.type.addr ? `, ${Math.round((stripLen(s) * s.type.ledsPerM) / 1000)} LEDs` : ''}</td><td><button class="btn" data-sdel="${s.id}">✕</button></td></tr>`).join('')}</table>` : ''}
       <div class="btnrow"><button class="btn" id="l-check" ${lights.length ? '' : 'disabled'}>Platz, Maßstab &amp; Druckraum prüfen</button></div>
       ${scaleHint ? `<div class="issue warn">${esc(scaleHint)}</div>` : ''}
 
@@ -768,8 +816,9 @@ export function mountLamp(root: HTMLElement) {
     const ck = root.querySelector<HTMLButtonElement>('#l-check'); if (ck) ck.onclick = () => check();
     const st = root.querySelector<HTMLSelectElement>('#l-stype'); if (st) st.onchange = () => { sType = STRIP_TYPES.find((t) => t.id === st.value)!; if (!sType.volts.includes(sVolt)) sVolt = sType.volts[sType.volts.length > 1 ? 1 : 0]; panel(); };
     const sv = root.querySelector<HTMLSelectElement>('#l-svolt'); if (sv) sv.onchange = () => { sVolt = +sv.value as Volt; panel(); };
-    const si = root.querySelector<HTMLSelectElement>('#l-sin'); if (si) si.onchange = () => { sInner = si.value === '1'; };
+    const si = root.querySelector<HTMLSelectElement>('#l-sin'); if (si) si.onchange = () => { sMode = si.value as StripMode; panel(); };
     const au = root.querySelector<HTMLButtonElement>('#l-auto'); if (au) au.onclick = () => autoPlace();
+    const af = root.querySelector<HTMLButtonElement>('#l-fill'); if (af) af.onclick = () => autoFill();
     const up = root.querySelector<HTMLSelectElement>('#l-up'); if (up) up.onchange = () => (upright = up.value === '1');
     P.querySelectorAll<HTMLButtonElement>('[data-sel]').forEach((b) => (b.onclick = () => { sel = +b.dataset.sel!; selX = null; if (result) { result = null; showModel(); } else syncGizmo(); panel(); }));
     P.querySelectorAll<HTMLButtonElement>('[data-psel]').forEach((b) => (b.onclick = () => selectPart(b.dataset.psel as PartKey)));
@@ -823,6 +872,98 @@ export function mountLamp(root: HTMLElement) {
     const upl = root.querySelector<HTMLButtonElement>('#l-usbplace'); if (upl) upl.onclick = () => { mode = 'usb'; say('Auf die Stelle klicken, auf deren Seite die Buchse sitzen soll – sie kommt in die Wand des Boden-Hohlraums.'); panel(); };
     const tw = root.querySelector<HTMLInputElement>('#l-tw'); if (tw) tw.onchange = () => { touchW = Math.max(8, +tw.value); result = null; };
     const th = root.querySelector<HTMLInputElement>('#l-th'); if (th) th.onchange = () => { touchH = Math.max(8, +th.value); result = null; };
+    record();
+  }
+
+  // ---------- Verlauf (Zurück / Vor) ----------
+  const hist: string[] = [];
+  let hIdx = -1, restoring = false;
+  /** erzeugte Varianten je Zustand, damit man beim Blättern das fertige Ergebnis vergleichen kann */
+  const built = new Map<string, { result: { model: IndexedMesh; plate: IndexedMesh | null; extra?: IndexedMesh[] }; zShift: number; plinthUsed: boolean; msg: string; lvl: 'ok' | 'warn' | 'error' }>();
+  function snap() {
+    return JSON.stringify({
+      L: lights.map((l) => ({ id: l.id, d: l.def.id, b: l.bulb?.id, pos: l.pos, n: l.n, sink: l.sink, cut: l.cut, cable: l.cable, dims: l.dims })),
+      S: strips.map((x) => ({ id: x.id, d: x.def.id, a: x.a, b: x.b, n: x.n, t: x.type.id, v: x.volt, m: x.mode })),
+      sw: sw.id, swAt, usbAt, espAt, plinthOff, plinthMargin, esp, espHolder, usb, usbType, hollow, plateOn, floorMode, plate, touchW, touchH, vent, orient,
+    });
+  }
+  function updHist() {
+    (q('#l-undo') as HTMLButtonElement).disabled = hIdx <= 0;
+    (q('#l-redo') as HTMLButtonElement).disabled = hIdx >= hist.length - 1;
+    q('#l-hpos').textContent = hist.length > 1 ? `${hIdx + 1} / ${hist.length}${built.has(hist[hIdx]) ? ' ✓' : ''}` : '';
+    q('#l-hpos').title = built.has(hist[hIdx]) ? 'Für diesen Stand gibt es eine erzeugte Lampe' : '';
+  }
+  function record() {
+    if (restoring || !store.model) return;
+    const k = snap();
+    if (hist[hIdx] !== k) { hist.splice(hIdx + 1); hist.push(k); if (hist.length > 80) hist.shift(); hIdx = hist.length - 1; }
+    updHist();
+  }
+  function restore(i: number) {
+    if (i < 0 || i >= hist.length) return;
+    hIdx = i; restoring = true;
+    const o = JSON.parse(hist[i]);
+    lights = o.L.map((x: { id: number; d: string; b: string; pos: V3; n: V3; sink: number; cut: boolean; cable: boolean; dims: Light['dims'] }) => {
+      const def = LIGHTS.find((d) => d.id === x.d)!;
+      return { id: x.id, def, bulb: def.bulbs.find((b) => b.id === x.b) ?? def.bulbs[0], pos: x.pos, n: x.n, sink: x.sink, cut: x.cut, cable: x.cable, dims: { ...x.dims } };
+    });
+    strips = o.S.map((x: { id: number; d: string; a: V3; b: V3; n: V3; t: string; v: Volt; m: StripMode }) => ({ id: x.id, def: LIGHTS.find((d) => d.id === x.d)!, a: x.a, b: x.b, n: x.n, type: STRIP_TYPES.find((t) => t.id === x.t)!, volt: x.v, mode: x.m }));
+    sw = SWITCHES.find((x) => x.id === o.sw) ?? sw;
+    ({ swAt, usbAt, espAt, plinthOff, plinthMargin, esp, espHolder, usb, usbType, hollow, plateOn, floorMode, touchW, touchH, vent } = o);
+    Object.assign(plate, o.plate);
+    if (JSON.stringify(orient) !== JSON.stringify(o.orient)) { orient = o.orient; work = null; }
+    nextId = Math.max(nextId, ...lights.map((l) => l.id + 1), ...strips.map((x) => x.id + 1));
+    sel = null; selX = null; mode = null; pendingA = null; measLines = null;
+    const b = built.get(hist[i]);
+    if (b) { result = b.result; zShift = b.zShift; plinthUsed = b.plinthUsed; say(`Schritt ${i + 1} von ${hist.length} (erzeugt): ${b.msg}`, b.lvl); }
+    else { result = null; say(`Schritt ${i + 1} von ${hist.length}. „Lampe erzeugen“ zeigt das Ergebnis – beim Blättern bleiben erzeugte Varianten gespeichert (✓).`); }
+    showModel(); panel(); restoring = false; updHist();
+  }
+  q('#l-undo').onclick = () => restore(hIdx - 1);
+  q('#l-redo').onclick = () => restore(hIdx + 1);
+
+  // ---------- Automatisch bestücken ----------
+  async function ensureFoot() {
+    if (ratio != null && footPoly && ratioFor === getWork()) return;
+    const w = await manifold(); const gc = gcScope(w);
+    try { const M = await base(w); ratioFor = getWork(); ratio = footRatio(M); const f = footHull(M); footPoly = { polys: f.hull.toPolygons() as [number, number][][], z0: f.z0 }; } catch { /* egal */ }
+    gc.end();
+  }
+  async function autoFill() {
+    if (!store.model) return;
+    await busy('Bestücke automatisch …');
+    restoring = true;
+    lights = []; strips = []; sel = null; selX = null; result = null; measLines = null;
+    const done: string[] = [];
+    // 1) Leuchtmittel: LED-Ring, sonst Lichtsäule, sonst LED-Streifen innen an der Wand
+    const keep = { lightDef, bulbId };
+    for (const id of ['ring', 'column']) {
+      lightDef = LIGHTS.find((l) => l.id === id)!; bulbId = id === 'column' ? 'c5' : lightDef.bulbs[0].id;
+      await autoPlace();
+      if (lights.length) { done.push(`${lightDef.name.replace(/ \(.*\)/, '')} im größten Hohlraum`); break; }
+    }
+    ({ lightDef, bulbId } = keep);
+    const m = getWork(), b = wbox(), cy = (b.min[1] + b.max[1]) / 2, cx = (b.min[0] + b.max[0]) / 2;
+    if (!lights.length) {
+      const dx = b.max[0] - b.min[0], dy = b.max[1] - b.min[1];
+      const A: V3 = dx >= dy ? [b.min[0] + dx * 0.25, cy, b.max[2] + 30] : [cx, b.min[1] + dy * 0.25, b.max[2] + 30];
+      const B: V3 = dx >= dy ? [b.max[0] - dx * 0.25, cy, b.max[2] + 30] : [cx, b.max[1] - dy * 0.25, b.max[2] + 30];
+      const pa = closestSurface(m, A), pb = closestSurface(m, B);
+      const def = LIGHTS.find((l) => l.id === 'strip')!, type = STRIP_TYPES.find((t) => t.id === 'ws2812')!;
+      if (pa && pb) { strips.push({ id: nextId++, def, a: pa.pos, b: pb.pos, n: pa.n, type, volt: 5, mode: 'wall' }); done.push('LED-Streifen WS2812B innen entlang der Oberseite (für eine Fassung ist kein Platz)'); }
+    }
+    // 2) Elektronik: ESP32-C3 + USB-C (5 V), Touch hinten
+    esp = true; espHolder = true; espAt = null; plateOn = true;
+    if (store.model.mesh.indices.length / 3 <= 300000) hollow = true;
+    await ensureFoot();
+    usb = true; usbType = 'usbc'; usbAt = usbDefault();
+    done.push(`ESP32-C3 auf der Bodenplatte${plinthExpected() ? ' im Sockel' : ''}`, 'USB-C-Buchse an der Rückseite des Bodens');
+    const t = closestSurface(m, [cx, b.max[1] + 50, b.min[2] + (b.max[2] - b.min[2]) * 0.6]);
+    sw = SWITCHES.find((x) => x.id === 'touch')!;
+    if (t) { swAt = { pos: t.pos, n: t.n }; done.push('Touch-Sensor innen an der Rückseite'); }
+    await busy(null); restoring = false;
+    say(`Automatisch bestückt: ${done.join(', ')}. Das ist ein Vorschlag – jedes Teil lässt sich mit „✋ verschieben“ ändern, „↶ Zurück“ holt den vorigen Stand.`);
+    showModel(); panel();
   }
 
   /** Knopf zum Auswählen eines Teils bzw. – wenn ausgewählt – sein Bearbeiten-Block. */
@@ -947,7 +1088,7 @@ export function mountLamp(root: HTMLElement) {
     refresh() {
       viewer.setPlate(store.printer.type === 'FDM' ? store.printer.volume : [256, 256, 256]);
       const m = store.model;
-      if (m && m.mesh !== lastModel && m.mesh !== srcMesh) { lastModel = m.mesh; lights = []; strips = []; swAt = null; usbAt = null; espAt = null; selX = null; plinthOff = [0, 0]; result = null; msg = ''; scaleHint = ''; orient = null; work = null; sel = null; measLines = null; showModel(true); }
+      if (m && m.mesh !== lastModel && m.mesh !== srcMesh) { lastModel = m.mesh; hist.length = 0; hIdx = -1; built.clear(); lights = []; strips = []; swAt = null; usbAt = null; espAt = null; selX = null; plinthOff = [0, 0]; result = null; msg = ''; scaleHint = ''; orient = null; work = null; sel = null; measLines = null; showModel(true); }
       else if (m) showModel();
       panel();
     },
