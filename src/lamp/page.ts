@@ -460,8 +460,8 @@ export function mountLamp(root: HTMLElement) {
     const gm = GLOW_MATS[glowMat], sources: { pos: V3; power: number; color: number }[] = [];
     const warm = 0xffd9a8;
     for (const l of lights) {
-      const pw = Math.min(3, Math.max(0.5, lwatt(l) / 2.5));
-      const off = l.base ? 3 : l.dims.sockH - l.sink + l.dims.bulbL / 2;
+      const pw = l.def.id === 'bambu-ring' ? 1 : Math.min(3, Math.max(0.5, lwatt(l) / 2.5));
+      const off = l.base ? (l.def.id === 'bambu-ring' && !plateOn ? 1 : 3) : l.dims.sockH - l.sink + l.dims.bulbL / 2;
       sources.push({ pos: [l.pos[0] + l.n[0] * off, l.pos[1] + l.n[1] * off, l.pos[2] + l.n[2] * off + dz], power: pw, color: warm });
     }
     for (const s of strips) {
@@ -886,14 +886,23 @@ export function mountLamp(root: HTMLElement) {
       if (baseLights.length) {
         const bc: Manifold[] = [];
         for (const l of baseLights) {
+          if (l.def.id === 'bambu-ring' && !plateOn) {
+            // Tasche von unten im Fuß (Ring wird eingedrückt, 1,2-mm-Absatz hält ihn), Lichtfenster nach oben in die Figur.
+            // Bei hohler Figur hält ein Kragen die Tasche, damit sie nicht frei im Hohlraum endet.
+            const z0 = l.pos[2] - l.dims.sockH - 0.1, r = l.dims.sockD / 2, h = l.dims.sockH;
+            M = M.add(w.Manifold.cylinder(h + 1.2, r + 1.6, r + 1.6, 96).translate([l.pos[0], l.pos[1], z0]));
+            bc.push(w.Manifold.cylinder(h + 1, r, r, 96).translate([l.pos[0], l.pos[1], z0 - 1]));
+            bc.push(w.Manifold.cylinder(didHollow ? 8 : 4, r - 3, r - 3, 72).translate([l.pos[0], l.pos[1], z0 + h - 0.2]));
+            continue;
+          }
           const r = l.dims.sockD / 2 + 0.5, top = l.pos[2], rw = Math.max(5, l.dims.sockD / 2 - 5);
           bc.push(w.Manifold.cylinder(l.dims.sockH + 22, r, r, 96).translate([l.pos[0], l.pos[1], top + 1 - l.dims.sockH - 22]));
           bc.push(w.Manifold.cylinder(plate.t + 12, rw, rw, 96).translate([l.pos[0], l.pos[1], top]));
         }
         M = M.subtract(w.Manifold.union(bc));
-        notes.push('LED-Ring sitzt in einer Tasche unter der Sockeldecke (von unten mit Heißkleber fixieren); darüber ein Lichtfenster in die Figur.');
+        notes.push(baseLights.some((l) => l.def.id === 'bambu-ring') && !plateOn ? 'Bambu-Ring-LED: Tasche Ø 18,4 mm unten im Fuß, von unten eindrücken (Absatz hält ihn), Lichtfenster nach oben. Schalten mit dem Magneten von unten (ca. 1 cm), zum Batteriewechsel herausziehen.' : 'LED-Ring sitzt in einer Tasche unter der Sockeldecke (von unten mit Heißkleber fixieren); darüber ein Lichtfenster in die Figur.');
       }
-      if (hollow && didHollow) notes.push('Slicer: Stützen auf „nur auf Druckbett“ stellen – Stützen im geschlossenen Inneren der Figur bekommt man nicht mehr heraus. Die Hohlraum-Decke im Boden ist als 45°-Dach geformt und braucht keine Stützen.');
+      if (hollow && didHollow) notes.push('Slicer: Stützen auf „nur auf Druckbett“ stellen – Stützen im geschlossenen Inneren der Figur bekommt man nicht mehr heraus.' + (plateOn ? ' Die Hohlraum-Decke im Boden ist als 45°-Dach geformt und braucht keine Stützen.' : ''));
       if (!lights.length && !strips.length) notes.push('Noch kein Leuchtmittel gesetzt – nur Figur und Bodenplatte erzeugt.');
       if (notes.length) pw = [pw, ...notes].filter(Boolean).join(' ');
       if (M.status() !== 'NoError' || M.isEmpty()) throw new Error('Ergebnis ist ungültig.');
@@ -1015,6 +1024,8 @@ export function mountLamp(root: HTMLElement) {
       <button class="btn" id="l-fill" title="Stellt Leuchtmittel, ESP32, Buchse und Touch zusammen und schlägt Positionen vor – danach alles frei änderbar">🪄 Automatisch bestücken</button>
       <button class="btn ${mode === 'light' || mode === 'strip' ? 'primary' : ''}" id="l-place">${mode === 'light' ? '👉 Jetzt auf die Figur klicken …' : mode === 'strip' ? (pendingA ? '✓ Fertig (Verlauf abschließen)' : '👉 Anfang anklicken …') : isStrip ? 'Verlauf setzen (Punkte anklicken)' : 'Setzen: auf die Figur klicken'}</button>
       ${lights.length || strips.length ? `<table class="stats">${lights.map((l) => `<tr><td><b>${l.def.icon} ${l.def.name}</b> · ${esc(l.bulb.name)}<br>
+          <div class="btnrow"><select data-ldef="${l.id}" title="Leuchtmittel-Art ändern – Lage bleibt">${LIGHTS.filter((d) => !d.strip && (!d.column || l.def.column)).map((d) => `<option value="${d.id}" ${d.id === l.def.id ? 'selected' : ''}>${d.icon} ${esc(d.name)}</option>`).join('')}</select>
+          ${l.def.bulbs.length > 1 ? `<select data-lbulb="${l.id}" title="Variante">${l.def.bulbs.map((b) => `<option value="${b.id}" ${b.id === l.bulb.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>` : ''}</div>
           <label class="muted">versenkt <input type="number" data-sink="${l.id}" value="${l.sink}" min="0" max="80" step="1" style="width:56px"> mm</label>
           <label class="muted"><input type="checkbox" data-cut="${l.id}" ${l.cut ? 'checked' : ''}> Platz freischneiden</label>
           ${l.def.volt !== 3 ? `<label class="muted"><input type="checkbox" data-cable="${l.id}" ${l.cable ? 'checked' : ''}> Kabelkanal Ø 9 nach unten</label>` : ''}
@@ -1056,14 +1067,15 @@ export function mountLamp(root: HTMLElement) {
       <label class="inline"><b>ESP32 zwischenschalten</b><input type="checkbox" id="l-esp" ${esp ? 'checked' : ''}><span class="muted">für App, Home Assistant, WLED-Effekte, Zeitpläne</span></label>
       ${plan ? `<div class="issue ok"><b>${esc(plan.title)}</b> · Leistung ca. ${fmt(totalWatt(), 1)} W</div>
         ${diagram(plan.diagram)}
-        <table class="stats">${plan.parts.map((p) => { const pr = priceOf(p.name); return `<tr><td>${esc(p.name)}</td><td class="muted">${p.dims[0] ? p.dims.join(' × ') + ' mm' : p.note ?? ''}</td><td>${pr ? `${eur(pr.lo, pr.hi)}<br>${pr.links.map((l) => `<a href="${l.url}" target="_blank" rel="noopener">${l.label}</a>`).join(' · ')}` : ''}</td></tr>`; }).join('')}</table>
+        <table class="stats">${plan.parts.map((p0) => { const p = lights.length && !strips.length && lights.every((l) => l.def.id === 'bambu-ring') && /^Batterie/.test(p0.name) ? { ...p0, name: 'Knopfzelle CR1632 (liegt dem Bambu-Ring bei)', dims: [16, 16, 3.2] as [number, number, number] } : p0; const pr = priceOf(p.name); return `<tr><td>${esc(p.name)}</td><td class="muted">${p.dims[0] ? p.dims.join(' × ') + ' mm' : p.note ?? ''}</td><td>${pr ? `${eur(pr.lo, pr.hi)}<br>${pr.links.map((l) => `<a href="${l.url}" target="_blank" rel="noopener">${l.label}</a>`).join(' · ')}` : ''}</td></tr>`; }).join('')}</table>
         <p class="muted">Richtpreise, Stand ${PRICE_DATE}, nicht live abgefragt. Vollständige Stückliste mit Preisen und Links: „📄 Anleitung“ oben.</p>
         <ol class="muted" style="margin:4px 0 6px 18px;padding:0">${plan.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
         ${plan.cautions.map((c) => `<div class="issue warn">⚠ ${esc(c)}</div>`).join('')}
         ${(() => { const hmax = Math.max(0, ...plan.parts.filter((p) => p.dims[0]).map((p) => Math.min(...p.dims))); return hmax && plateOn && hmax + 3 > plate.cavity ? `<div class="issue warn">Hohlraum im Fuß (${plate.cavity} mm) ist für die Bauteile knapp – Hohlraum-Höhe auf mind. ${Math.ceil(hmax + 3)} mm stellen.</div>` : ''; })()}` : '<p class="muted">Erst ein Leuchtmittel setzen – die Spannung ergibt sich daraus.</p>'}
 
       <h4>5 · Figur &amp; Bodenplatte</h4>
-      <label class="inline"><b>Figur aushöhlen</b><input type="checkbox" id="l-hollow" ${hollow ? 'checked' : ''}><span class="muted">${store.model.mesh.indices.length / 3 > HOLLOW_MAX_TRIS ? 'bei so feinen Modellen besser im Slicer: 0 % Infill, 3–4 Wände' : ''}</span> <span class="muted">Wand</span> <input type="number" id="l-hwall" value="${HOLLOW_WALL}" min="1.2" max="6" step="0.2" style="width:56px"><span class="muted">mm (weißes/transluzentes Filament: 1,2–1,6 mm leuchtet heller)</span></label>
+      <label class="inline"><b>Figur aushöhlen</b><input type="checkbox" id="l-hollow" ${hollow ? 'checked' : ''}><span class="muted">${store.model.mesh.indices.length / 3 > HOLLOW_MAX_TRIS ? 'bei so feinen Modellen besser im Slicer: 0 % Infill, 3–4 Wände' : ''}</span> </label>
+      <label class="inline" title="Weißes/transluzentes Filament leuchtet mit 1,2–1,6 mm Wand deutlich heller"><b>Wand innen</b><input type="number" id="l-hwall" value="${HOLLOW_WALL}" min="1.2" max="6" step="0.2" style="width:60px"><span class="muted">mm (hell leuchten: 1,2–1,6)</span></label>
       <label class="inline"><b>Bodenplatte</b><input type="checkbox" id="l-plate" ${plateOn ? 'checked' : ''}></label>
       ${plateOn ? `<label class="inline"><b>Boden</b><select id="l-floor"><option value="auto" ${floorMode === 'auto' ? 'selected' : ''}>automatisch</option><option value="figure" ${floorMode === 'figure' ? 'selected' : ''}>in der Figur (Standfläche)</option><option value="plinth" ${floorMode === 'plinth' ? 'selected' : ''}>Sockel unter der Figur</option></select></label>
         <p class="muted">${(() => { const r = ratioCache(); return r == null ? 'Prüfe den Platz im Fuß …' : r < 0.12 ? `Standfläche nur ${fmt(r * 100)} % der Grundfläche (z. B. liegende Figur) – automatisch kommt ein Sockel darunter, Platte und Elektronik sitzen im Sockel.` : room < FLOOR_ROOM_MIN ? `Die Figur steht auf ${fmt(r * 100)} % ihrer Grundfläche, aber auf mehreren dünnen Teilen (Beine, Hände) – der größte Innenraum im Fuß hat nur ${fmt(room, 0)} mm² (nötig ca. ${FLOOR_ROOM_MIN} mm² für Platte + ESP32). Automatisch kommt deshalb ein Sockel darunter.` : `Standfläche ${fmt(r * 100)} % der Grundfläche, Innenraum im Fuß ${fmt(room, 0)} mm² – die Platte kommt in die Figur.`; })()} Andere Seite als Boden: Rechtsklick auf die Figur.</p>
@@ -1087,6 +1099,21 @@ export function mountLamp(root: HTMLElement) {
     q<HTMLSelectElement>('#l-type').onchange = (e) => { lightDef = LIGHTS.find((l) => l.id === (e.target as HTMLSelectElement).value)!; userPickedStrip = !!lightDef.strip && !lightDef.column; userPickedType = true; bulbId = lightDef.bulbs[0]?.id ?? ''; mode = null; pendingA = null; panel(); };
     const bs = root.querySelector<HTMLSelectElement>('#l-bulb'); if (bs) bs.onchange = () => (bulbId = bs.value);
     q('#l-place').onclick = () => { if (mode === 'strip' && pendingA) { mode = null; pendingA = null; say('LED-Verlauf fertig.'); showModel(); panel(); return; } mode = lightDef.strip && !lightDef.column ? 'strip' : 'light'; pendingA = null; say(lightDef.strip && !lightDef.column ? 'Auf den Anfang des LED-Streifens klicken.' : 'Auf die Stelle klicken, an der die Fassung sitzen soll – das Licht zeigt von der Fläche weg.'); panel(); };
+    P.querySelectorAll<HTMLSelectElement>('[data-ldef]').forEach((x) => (x.onchange = () => {
+      const l = lights.find((y) => y.id === +x.dataset.ldef!)!, d = LIGHTS.find((y) => y.id === x.value)!, b = d.bulbs[0];
+      const top = l.base ? l.pos[2] - l.sink : 0;
+      l.def = d; l.bulb = b; l.sink = d.sockIn;
+      l.dims = { ...l.dims, sockD: l.base ? Math.max(d.sockD, b.d) : d.sockD, sockH: d.sockH, bulbD: b.d, bulbL: b.l };
+      if (l.base) l.pos = [l.pos[0], l.pos[1], top + l.sink]; // Unterkante bleibt
+      l.check = undefined; l.meas = undefined; result = null; showModel(); panel();
+      build(); // nach dem Wechsel gleich neu erzeugen
+    }));
+    P.querySelectorAll<HTMLSelectElement>('[data-lbulb]').forEach((x) => (x.onchange = () => {
+      const l = lights.find((y) => y.id === +x.dataset.lbulb!)!, b = l.def.bulbs.find((y) => y.id === x.value)!;
+      l.bulb = b; l.dims = { ...l.dims, sockD: l.base ? Math.max(l.def.sockD, b.d) : l.dims.sockD, bulbD: b.d, bulbL: b.l };
+      l.check = undefined; result = null; showModel(); panel();
+      build();
+    }));
     P.querySelectorAll<HTMLInputElement>('[data-sink]').forEach((x) => (x.onchange = () => { const l = lights.find((y) => y.id === +x.dataset.sink!)!; l.sink = Math.max(0, +x.value); l.check = undefined; result = null; showModel(); panel(); }));
     P.querySelectorAll<HTMLInputElement>('[data-cut]').forEach((x) => (x.onchange = () => { const l = lights.find((y) => y.id === +x.dataset.cut!)!; l.cut = x.checked; l.gap = undefined; result = null; panel(); }));
     P.querySelectorAll<HTMLInputElement>('[data-cable]').forEach((x) => (x.onchange = () => { lights.find((y) => y.id === +x.dataset.cable!)!.cable = x.checked; result = null; }));
@@ -1298,7 +1325,9 @@ export function mountLamp(root: HTMLElement) {
     // Ohne eigene Wahl entscheidet die Form: schlank → Ring im Sockel, liegend/breit → LED-Streifen innen, sonst Ring innen
     const stripMode = userPickedType ? !!chosen.strip && !chosen.column : lying;
     if (!userPickedType && !lying) { lightDef = LIGHTS.find((l) => l.id === 'ring')!; bulbId = lightDef.bulbs[0].id; }
-    if (slim && !(userPickedType && stripMode)) { wantBase = true; }
+    const bambu = userPickedType && chosen.id === 'bambu-ring';
+    if (bambu) { /* unten im Fuß, siehe unten */ }
+    else if (slim && !(userPickedType && stripMode)) { wantBase = true; }
     else if (stripMode) {
       // deine Wahl: LED-Streifen → innen verlegen, kein Ring
       // ohne eigene Wahl: 5 V (USB) – passt zu USB-C im Sockel
@@ -1319,6 +1348,20 @@ export function mountLamp(root: HTMLElement) {
       if (!lights.length) { const ft = STRIP_TYPES[0], fv: Volt = 5; const len = await autoStrip(ft, fv, 'wall', ft.width, sSide); if (len > 0) done.push(`stattdessen ${ft.name} ${fv} V innen ${sSide === 'belly' ? 'an der Bauchseite' : 'am Rücken'} (${fmt(len / 10)} cm), Einführschacht von unten`); else wantBase = true; }
     }
     if (wantBase) floorMode = 'plinth';
+    if (bambu) {
+      // Batterie-Ring: kein ESP, keine Buchse, keine Bodenplatte – nur Tasche unten im Fuß
+      lightDef = chosen; bulbId = chosenBulb;
+      const bulb = chosen.bulbs.find((b) => b.id === chosenBulb) ?? chosen.bulbs[0];
+      floorMode = 'figure'; ratioFor = null; await ensureFoot();
+      let [cx, cy] = midXY(); const zb = wbox().min[2];
+      // Mitte der Standfläche (Schwerpunkt der Fuß-Hülle), nicht der Gesamtbox – Arme/Rosen verschieben die Box
+      const fp = footPoly?.polys[0];
+      if (fp && fp.length > 2) { let A = 0, X = 0, Y = 0; for (let i = 0; i < fp.length; i++) { const [x1, y1] = fp[i], [x2, y2] = fp[(i + 1) % fp.length], c = x1 * y2 - x2 * y1; A += c; X += (x1 + x2) * c; Y += (y1 + y2) * c; } if (Math.abs(A) > 1e-6) { cx = X / (3 * A); cy = Y / (3 * A); } } plateOn = false; esp = false; usb = false; usbAt = null; espAt = null; swAt = null; sw = SWITCHES.find((x) => x.shape === 'none') ?? sw;
+      lights.push({ id: nextId++, def: chosen, bulb, pos: [cx, cy, zb + chosen.sockH + 0.1], n: [0, 0, 1], sink: chosen.sockIn, cut: false, cable: false, base: true, dims: { sockD: chosen.sockD, sockH: chosen.sockH, bulbD: bulb.d, bulbL: bulb.l, colD: 20, colH: 60 } });
+      await busy(null); restoring = false;
+      say(`Automatisch bestückt: Bambu-Ring-LED (${bulb.name}) in einer Tasche unten mittig im Fuß, leuchtet durch ein Lichtfenster nach oben in die Figur · Figur ausgehöhlt · ohne Kabel, ESP und Bodenplatte (Knopfzelle CR1632, Magnetschalter). Lichtdurchlässiges Filament empfohlen – „💡 Licht an“ zeigt die Wirkung.`, 'ok');
+      showModel(); panel(); return;
+    }
     // Elektronik in den Boden (Fuß oder Sockel): ESP32, Buchse, Touch an der Bodenwand
     esp = true; espHolder = true; espAt = null; plateOn = true;
     plate.cavity = Math.max(plate.cavity, Math.ceil(touchH + 6));
@@ -1436,7 +1479,8 @@ export function mountLamp(root: HTMLElement) {
     { const byType = new Map<string, { x: Strip; mm: number }>(); for (const x of strips) { const k = `${x.type.id}/${x.volt}`; const e = byType.get(k); if (e) e.mm += stripLen(x); else byType.set(k, { x, mm: stripLen(x) }); }
       for (const { x, mm } of byType.values()) parts.push({ name: `LED-Streifen ${x.type.name}, ${x.volt} V`, note: `${fmt(mm / 10)} cm, ${x.type.pins}`, meters: mm / 1000 }); }
     if (sw.shape !== 'none' || sw.id === 'cord') parts.push({ name: sw.name, note: sw.id === 'touch' ? `Platine ${touchW} × ${touchH} mm, Ausgang an GPIO 4` : '' });
-    if (plan) for (const p of plan.parts) parts.push({ name: p.name, note: p.note ?? '' });
+    const onlyBambu = lights.length > 0 && lights.every((l) => l.def.id === 'bambu-ring') && !strips.length;
+    if (plan) for (const p of plan.parts) parts.push(onlyBambu && /^Batterie/.test(p.name) ? { name: 'Knopfzelle CR1632 (eine liegt dem Bambu-Ring bei)', note: 'Ersatz' } : { name: p.name, note: p.note ?? '' });
     if (v && v !== 230) parts.push({ name: 'Sicherung (Feinsicherung mit Kabelhalter oder Polyfuse)', note: 'hinter der Buchse' });
     if (usb) parts.push({ name: `Einbaubuchse ${USB_TYPES.find((u) => u.id === usbType)!.name}`, note: 'mit Heißkleber fixieren' });
     if (plate.join === 'screw') parts.push({ name: 'Gewindeeinsatz M3 + Senkkopfschraube M3 × 8', qty: plate.hooks });

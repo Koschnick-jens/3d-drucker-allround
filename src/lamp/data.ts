@@ -96,6 +96,16 @@ export const LIGHTS: LightDef[] = [
   { id: 'tea', name: 'LED-Teelicht (Batterie)', icon: '🕯️', group: 'Niedervolt', volt: 3, sockD: 38, sockH: 18, sockIn: 18,
     bulbs: [{ id: 'tl', name: 'Teelicht CR2032, flackernd', d: 16, l: 20, watt: 0.1, temp: 28 }],
     tip: 'Ohne Kabel und praktisch ohne Wärme – sicherste Variante, auch für Kinder.' },
+  // Bambu Lab „Ring LED Magnetic Control Switch Light“ (KC002/003/004/011/014): Ø 18 × 6,5 mm, 12 LEDs, 3 V, CR1632, Magnetschalter 1 cm
+  { id: 'bambu-ring', name: 'Bambu Lab Ring-LED (Magnetschalter, Knopfzelle)', icon: '🧲', group: 'Niedervolt', volt: 3, sockD: 18.4, sockH: 6.7, sockIn: 6.7,
+    bulbs: [
+      { id: 'bw', name: 'Weiß (KC002)', d: 18, l: 1, watt: 0.2, temp: 28 },
+      { id: 'bww', name: 'Warmweiß (KC014)', d: 18, l: 1, watt: 0.2, temp: 28 },
+      { id: 'bb', name: 'Blau (KC003)', d: 18, l: 1, watt: 0.2, temp: 28 },
+      { id: 'br', name: 'Rot (KC004)', d: 18, l: 1, watt: 0.2, temp: 28 },
+      { id: 'bg', name: 'Grün (KC011)', d: 18, l: 1, watt: 0.2, temp: 28 },
+    ],
+    tip: 'Ø 18 × 6,5 mm, 12 LEDs, Knopfzelle CR1632, an/aus mit dem beiliegenden Magneten (ca. 1 cm Abstand). Ohne Kabel, ohne ESP – sitzt unten in einer Tasche im Fuß und leuchtet nach oben in die Figur.' },
   { id: 'column', name: 'LED-Lichtsäule innen (5–24 V)', icon: '🗼', group: 'LED-Streifen', volt: 12, sockD: 20, sockH: 60, sockIn: 0, column: true,
     bulbs: [
       { id: 'c5', name: '5 V WS2812B, 10 mm breit (adressierbar)', d: 10, l: 0, watt: 0, temp: 55, volt: 5 },
