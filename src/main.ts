@@ -250,3 +250,9 @@ function renderPanel() {
 }
 
 route();
+
+// Versionsnummer unten im Menü (zählt mit jedem Commit hoch)
+{
+  const foot = document.querySelector('.nav-foot');
+  if (foot) { const v = document.createElement('div'); v.className = 'app-ver'; v.title = `Commit ${__APP_VERSION__.commit}, gebaut ${__APP_VERSION__.built}`; v.textContent = `Version ${__APP_VERSION__.version} · ${__APP_VERSION__.built.slice(0, 10)}`; foot.appendChild(v); }
+}
