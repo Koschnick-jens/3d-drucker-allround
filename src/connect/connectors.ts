@@ -273,7 +273,9 @@ export function splitWithPins(w: ManifoldToplevel, model: Manifold, o: SplitOpts
 
 // ---------- Bodenplatte mit Schnapphaken und Kabelkanal ----------
 export type PlateJoin = 'snap' | 'dsnap' | 'bead' | 'bayonet' | 'ball' | 'lip' | 'slide' | 'pin' | 'magnet' | 'screw';
-export interface PlateOpts { t: number; cavity: number; wall: number; hooks: number; L: number; y: number; beta: number; cableD: number; exit: number; c: number; join?: PlateJoin }
+export interface PlateOpts { t: number; cavity: number; wall: number; hooks: number; L: number; y: number; beta: number; cableD: number; exit: number; c: number; join?: PlateJoin;
+  /** ESP32-C3-SuperMini-Halter auf der Platte, USB-C-Buchse statt Kabelschlitz */
+  esp?: boolean; usb?: boolean }
 export interface JoinInfo { id: PlateJoin; name: string; icon: string; tip: string; hold: string; open: string; print: string; minWall: number; round?: boolean }
 /** 10 Verbindungsarten Figur ↔ Bodenplatte mit ihren Besonderheiten. */
 export const PLATE_JOINS: JoinInfo[] = [
@@ -321,8 +323,9 @@ export function basePlate(w: ManifoldToplevel, M: Manifold, o: PlateOpts): Plate
   const hsPlate = [0.3, o.t / 2, o.t];
   let P = inter(hsPlate, 1.6);
   const hsCav: number[] = [];
-  for (let h = 0.3; h <= o.t + o.cavity; h += 2) hsCav.push(h);
-  hsCav.push(o.t + o.cavity);
+  // knapp unter der Hohlraum-Decke enden: Kabelkanäle, die von oben in den Hohlraum münden, sollen ihn nicht verkleinern
+  for (let h = 0.3; h <= o.t + o.cavity - 0.6; h += 2) hsCav.push(h);
+  hsCav.push(o.t + o.cavity - 0.6);
   const C = inter(hsCav, o.wall);
   if (P.isEmpty() || C.isEmpty() || C.area() < 50) throw new Error('Der Fuß ist zu schmal oder zu niedrig für einen Hohlraum – Wandstärke oder Hohlraumhöhe verringern.');
   // nur Plattenflächen behalten, die den Hohlraum abdecken (lose Inseln wie Gewandsäume am Boden fallen weg)
@@ -436,11 +439,52 @@ export function basePlate(w: ManifoldToplevel, M: Manifold, o: PlateOpts): Plate
   const cb = C.bounds(), mx = (cb.min[0] + cb.max[0]) / 2, my = (cb.min[1] + cb.max[1]) / 2;
   const far = Math.max(bb.max[0] - bb.min[0], bb.max[1] - bb.min[1]) * 2;
   const ang = [0, 90, 180, 270][o.exit] ?? 90;
-  const slot = w.Manifold.cube([far, o.cableD + 1, o.t + o.cableD + 2]).translate([0, -(o.cableD + 1) / 2, -1]).rotate([0, 0, ang]).translate([mx, my, z0]);
-  cuts.push(slot);
+  if (o.usb) {
+    // USB-C-Einbaubuchse: Öffnung 9,4 × 3,6 mm (abgerundet) + Senkung außen, Mitte 5 mm über der Platte
+    const zc = z0 + o.t + 5;
+    const mouth = w.CrossSection.square([9.4 - 3.6, 0.01], true).offset(1.8, 'Round', 2, 24);
+    const hole = mouth.extrude(far).rotate([90, 0, 0]).rotate([0, 0, 90]);
+    cuts.push(hole.rotate([0, 0, ang]).translate([mx, my, zc]));
+    if (o.cavity < 12) warn = (warn ? warn + ' ' : '') + 'Für die USB-C-Buchse Hohlraum mind. 12 mm hoch machen.';
+  } else {
+    const slot = w.Manifold.cube([far, o.cableD + 1, o.t + o.cableD + 2]).translate([0, -(o.cableD + 1) / 2, -1]).rotate([0, 0, ang]).translate([mx, my, z0]);
+    cuts.push(slot);
+  }
+  if (o.esp) {
+    // Schienen für ESP32-C3 SuperMini (22,5 × 18 mm): Platine wird eingeschoben, Anschlag an einem Ende
+    const zt0 = o.join === 'slide' ? z0 + 1.2 + o.t : z0 + o.t;
+    const gap = 18 + 0.4, len = 24;
+    const rail = (y: number) => w.Manifold.cube([len, 1.6, 3.2]).translate([-len / 2, y, 0]);
+    const lipR = (y: number, dir: number) => w.Manifold.cube([len, 1.2, 0.8]).translate([-len / 2, dir > 0 ? y + 1.6 - 0.01 : y - 1.2 + 0.01, 2.2]);
+    let holder = w.Manifold.union([rail(-gap / 2 - 1.6), rail(gap / 2), lipR(-gap / 2 - 1.6, 1), lipR(gap / 2, -1), w.Manifold.cube([1.6, gap + 3.2, 3.2]).translate([len / 2, -gap / 2 - 1.6, 0])]);
+    const fp = w.CrossSection.square([len + 3, gap + 4], true);
+    const inside = C.offset(-0.5, 'Round');
+    const fits = fp.translate([mx, my]).subtract(inside).area() < 1;
+    if (!fits) warn = (warn ? warn + ' ' : '') + 'ESP32-C3-Halter (27 × 22 mm) passt nicht ganz in den Hohlraum – Platine stattdessen mit Klebepad befestigen.';
+    else { holder = holder.rotate([0, 0, ang]).translate([mx, my, zt0 - 0.01]); plate = plate.add(holder); }
+  }
   const model = M.subtract(w.Manifold.union(cuts));
   // Platte daneben legen
   const pb = plate.boundingBox();
   const placedPlate = plate.translate([bb.max[0] + 10 - pb.min[0], 0, 0]);
   return { model, plate: placedPlate, hooks: join === 'lip' || join === 'bead' || join === 'slide' ? 0 : join === 'dsnap' ? 2 * n : n, warn };
+}
+
+/** Sockel unter der Figur (für liegende Figuren oder Figuren mit kleinen Füßen): konvexe Hülle der Auflagepunkte + Rand. */
+export function addPlinth(w: ManifoldToplevel, M: Manifold, o: { t: number; cavity: number; margin?: number }) {
+  const bb = M.boundingBox(), z0 = bb.min[2];
+  let foot = M.slice(z0 + 0.3);
+  for (const h of [1, 2, 3]) foot = foot.add(M.slice(z0 + h));
+  if (foot.isEmpty()) throw new Error('Keine Auflagefläche gefunden.');
+  const F = foot.hull().offset(o.margin ?? 6, 'Round', 2, 48);
+  const hp = o.t + o.cavity + 3;
+  const body = F.extrude(hp).translate([0, 0, z0 - hp]);
+  return { model: M.add(body), height: hp, area: F.area() };
+}
+/** Fläche der eigenen Standfläche einer Figur (Schnitte knapp über dem Boden) im Verhältnis zur Grundfläche. */
+export function footRatio(M: Manifold) {
+  const bb = M.boundingBox(), z0 = bb.min[2];
+  const a = M.slice(z0 + 2).area();
+  const box = (bb.max[0] - bb.min[0]) * (bb.max[1] - bb.min[1]);
+  return box > 0 ? a / box : 0;
 }
