@@ -1,4 +1,4 @@
-import type { ManifoldToplevel, Manifold, Mat4 } from 'manifold-3d';
+import type { ManifoldToplevel, Manifold, Mat4, CrossSection } from 'manifold-3d';
 
 /**
  * Verbindungselemente, die in ein vorhandenes Modell eingesetzt werden.
@@ -279,7 +279,9 @@ export interface PlateOpts { t: number; cavity: number; wall: number; hooks: num
   /** ESP-Halter frei: Mitte x/y und Drehung (Grad); noExit: kein Kabelschlitz (Buchse sitzt woanders) */
   espPos?: { x: number; y: number; ang: number }; noExit?: boolean;
   /** Buchsentyp und Richtung (Grad, überschreibt exit) */
-  usbType?: UsbType; exitAng?: number }
+  usbType?: UsbType; exitAng?: number;
+  /** Hohlraum-Decke als 45°-Dach (Standard), damit im Hohlraum keine Stützen nötig sind */
+  roof?: boolean }
 export type UsbType = 'usbc' | 'micro' | 'usba' | 'usbb' | 'dc';
 /** Einbaubuchsen: Öffnung b × h (mm), Eckradius. Maße typischer Einbau-Module – vor dem Druck nachmessen. */
 export const USB_TYPES: { id: UsbType; name: string; w: number; h: number; r: number; tip: string }[] = [
@@ -348,7 +350,18 @@ export function basePlate(w: ManifoldToplevel, M: Manifold, o: PlateOpts): Plate
   const L = Math.min(o.L, o.cavity - 2);
   if (L < o.L) warn = `Hakenlänge auf ${L.toFixed(0)} mm gekürzt, damit sie in den Hohlraum passt.`;
   // alle Schnitte sammeln und in EINER Operation abziehen (spart bei großen Modellen viel Speicher)
-  const cuts: Manifold[] = [P.extrude(o.t + 0.5).translate([0, 0, z0 - 0.5]), C.extrude(o.t + o.cavity + 0.5).translate([0, 0, z0 - 0.5])];
+  const cuts: Manifold[] = [P.extrude(o.t + 0.5).translate([0, 0, z0 - 0.5])];
+  // Hohlraum-Decke als 45°-Dach (Treppe aus 0,6-mm-Stufen): große flache Decken brauchen sonst Stützen im Hohlraum.
+  // Unten bleibt die Wand senkrecht (Haken, Buchse, ESP), oben bleibt höchstens ein schmaler Grat, den der Drucker überbrückt.
+  const top = o.t + o.cavity, minV = Math.min(top, Math.max(o.t + L + 3, o.t + 12));
+  if (o.roof === false || top - minV < 1) cuts.push(C.extrude(top + 0.5).translate([0, 0, z0 - 0.5]));
+  else {
+    const st = 0.6, layers: CrossSection[] = [];
+    for (let i = 1; i * st <= top - minV; i++) { const c = C.offset(-i * st, 'Round', 2, 24); if (c.isEmpty() || c.area() < 4) break; layers.push(c); }
+    const hv = top - layers.length * st;
+    cuts.push(C.extrude(hv + 0.5).translate([0, 0, z0 - 0.5]));
+    layers.forEach((c, i) => cuts.push(c.extrude(st + 0.01).translate([0, 0, z0 + hv + i * st])));
+  }
   let plate = P.offset(-o.c, 'Round').extrude(o.t).translate([0, 0, z0]);
   // Haken entlang des Hohlraum-Rands verteilen
   const poly = largestPoly(C.toPolygons() as unknown as [number, number][][]);

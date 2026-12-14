@@ -304,10 +304,64 @@ export function mountLamp(root: HTMLElement) {
     for (const st of strips) for (const q of stripPath(st)) { const d = Math.hypot(q.pos[0] - xy.x, q.pos[1] - xy.y); if (d < bd) { bd = d; bestP = q; bs = st; } }
     const dIn = bs.mode === 'out' ? 2.5 : bs.mode === 'chan' ? 2.7 : HOLLOW_WALL + 1;
     const top = bestP ? bestP.pos[2] - bestP.n[2] * dIn : wbox().max[2];
-    return { x: xy.x, y: xy.y, top, wd: Math.max(...strips.map((x) => x.wd)), far: bd };
+    // Streifen-Richtung am Einführpunkt: zum längeren Teil des Streifens hin
+    let tE: V3 = [1, 0, 0];
+    const E: V3 = bestP ? [bestP.pos[0] - bestP.n[0] * dIn, bestP.pos[1] - bestP.n[1] * dIn, top] : [xy.x, xy.y, top];
+    if (bestP) {
+      const P = stripPath(bs), i = P.indexOf(bestP), j = i < P.length - 1 - i ? Math.min(i + 1, P.length - 1) : Math.max(i - 1, 0);
+      const ref = j !== i ? P[j].pos : i === 0 ? bs.b : bs.a;
+      const d = [ref[0] - bestP.pos[0], ref[1] - bestP.pos[1], ref[2] - bestP.pos[2]], l = Math.hypot(d[0], d[1], d[2]);
+      if (l > 1e-6) tE = [d[0] / l, d[1] / l, d[2] / l];
+    }
+    return { x: xy.x, y: xy.y, top, wd: Math.max(...strips.map((x) => x.wd)), far: bd, E, tE };
+  }
+  /** Einführkanal: von der Hohlraum-Decke (zTop) im weichen Bogen bis innen an den Streifen, tangential in Streifenrichtung.
+   *  Breite = Streifenbreite; der Streifen biegt sich dabei nur über die flache Seite (leichte Richtung). */
+  function shaftCurve(w: ManifoldToplevel, zTop: number) {
+    const sh = shaftInfo(); if (!sh) return null;
+    const { E, tE } = sh;
+    let th = [tE[0], tE[1]]; const hl = Math.hypot(th[0], th[1]); th = hl > 0.15 ? [th[0] / hl, th[1] / hl] : [1, 0];
+    const rise = E[2] - zTop; if (rise < 3) return null;
+    // Startpunkt hinter dem Streifen-Anfang, aber noch über dem Hohlraum (sonst stünde das Rohr außen)
+    let room: Manifold | null = null;
+    if (plinthExpected() && footPoly) room = new w.CrossSection(footPoly.polys).offset(plinthMargin - plate.wall - 3, 'Round', 2, 24).translate(plinthOff).extrude(1);
+
+    const inside = (x: number, y: number) => !room || !room.intersect(w.Manifold.cube([0.4, 0.4, 3], true).translate([x, y, 0.5])).isEmpty();
+    let R = 0;
+    const rMax = room ? Math.max(14, rise * 0.8) : 12;
+    for (const r of [Math.min(35, rMax), 24, 18, 14, 10, 6, 0]) if (r <= rMax && inside(E[0] - th[0] * r, E[1] - th[1] * r)) { R = r; break; }
+    const P0: V3 = [E[0] - th[0] * R, E[1] - th[1] * R, zTop];
+    const k = Math.max(5, Math.hypot(R, rise) * 0.42);
+    const P1: V3 = [P0[0], P0[1], P0[2] + k], P2: V3 = [E[0] - tE[0] * k, E[1] - tE[1] * k, E[2] - tE[2] * k];
+    const pts: V3[] = [], tans: V3[] = [];
+    const N = 22;
+    for (let i = 0; i <= N; i++) {
+      const t = i / N, a = (1 - t) ** 3, b = 3 * (1 - t) ** 2 * t, c = 3 * (1 - t) * t * t, d = t ** 3;
+      pts.push([0, 1, 2].map((q) => a * P0[q] + b * P1[q] + c * P2[q] + d * E[q]) as V3);
+      const ta = [0, 1, 2].map((q) => 3 * (1 - t) ** 2 * (P1[q] - P0[q]) + 6 * (1 - t) * t * (P2[q] - P1[q]) + 3 * t * t * (E[q] - P2[q]));
+      const tl = Math.hypot(ta[0], ta[1], ta[2]) || 1; tans.push([ta[0] / tl, ta[1] / tl, ta[2] / tl]);
+    }
+    // 6 mm geradeaus weiter, damit der Streifen sauber zwischen die Führungsrippen läuft
+    pts.push([E[0] + tE[0] * 6, E[1] + tE[1] * 6, E[2] + tE[2] * 6]); tans.push(tE);
+    pts.unshift([P0[0], P0[1], P0[2] - 2]); tans.unshift([0, 0, 1]);
+    const bAx: V3 = [-th[1], th[0], 0];
+    return { pts, tans, b: bAx, P0, E, wd: sh.wd, R, far: sh.far };
+  }
+  /** Rechteck-Rohr entlang des Kanals (Breite W quer, Dicke T), als Kette konvexer Hüllen. */
+  function tubeChain(w: ManifoldToplevel, c: { pts: V3[]; tans: V3[]; b: V3 }, W: number, T: number) {
+    const segs: Manifold[] = [];
+    const ring = (i: number) => {
+      const t = c.tans[i], b = c.b, p = c.pts[i];
+      let u = [b[1] * t[2] - b[2] * t[1], b[2] * t[0] - b[0] * t[2], b[0] * t[1] - b[1] * t[0]]; const ul = Math.hypot(u[0], u[1], u[2]) || 1; u = u.map((v) => v / ul);
+      const out: V3[] = [];
+      for (const sw of [-W / 2, W / 2]) for (const su of [-T / 2, T / 2]) out.push([p[0] + b[0] * sw + u[0] * su, p[1] + b[1] * sw + u[1] * su, p[2] + b[2] * sw + u[2] * su]);
+      return out;
+    };
+    for (let i = 0; i + 1 < c.pts.length; i++) segs.push(w.Manifold.hull([...ring(i), ...ring(i + 1)]));
+    return w.Manifold.union(segs);
   }
   function partAt(k: PartKey): { pos: V3; n: V3 } | null {
-    if (k === 'shaft') { const sh = shaftInfo(); return sh ? { pos: [sh.x, sh.y, (floorZ() + sh.top) / 2], n: [0, 0, 1] } : null; }
+    if (k === 'shaft') { const sh = shaftInfo(); return sh ? { pos: [sh.E[0], sh.E[1], (floorZ() + sh.top) / 2], n: [0, 0, 1] } : null; }
     if (k === 'sw') return swAt;
     if (k === 'usb') return usbAt;
     if (k === 'esp') { const e = espP(); return { pos: [e.x, e.y, floorZ() + plate.t + 1], n: [0, 0, 1] }; }
@@ -332,7 +386,7 @@ export function mountLamp(root: HTMLElement) {
   function nudgePart(k: PartKey, d: V3, r?: [number, number], spin = 0) {
     if (k === 'esp') { const e = espP(); espAt = { x: e.x + d[0], y: e.y + d[1], ang: (((e.ang + spin) % 360) + 360) % 360 }; result = null; }
     else if (k === 'plinth') { plinthOff = [plinthOff[0] + d[0], plinthOff[1] + d[1]]; result = null; }
-    else if (k === 'shaft') { const sh = shaftInfo(); if (sh) shaftAt = { x: sh.x + d[0], y: sh.y + d[1] }; result = null; }
+    else if (k === 'shaft') { const sh = shaftInfo(); if (sh) shaftAt = { x: sh.E[0] + d[0], y: sh.E[1] + d[1] }; result = null; }
     else {
       const a = partAt(k); if (!a) return;
       setPart(k, [a.pos[0] + d[0], a.pos[1] + d[1], a.pos[2] + d[2]], r ? tilt(a.n, r) : a.n);
@@ -359,7 +413,7 @@ export function mountLamp(root: HTMLElement) {
     out.push({ k: 'figur', t: 'Figur', p: up([(wb.min[0] + wb.max[0]) / 2, (wb.min[1] + wb.max[1]) / 2, wb.max[2]], 2) });
     for (const l of lights) out.push({ k: l.def.column ? 'saeule' : 'fassung', t: l.def.column ? 'Lichtsäule' : l.def.name, p: up(l.pos) });
     if (strips.length) { const all = strips.flatMap((s) => stripPath(s).map((q) => q.pos)); const m = all[Math.floor(all.length / 2)] ?? strips[0].a; const wds = [...new Set(strips.map((s) => s.wd))].join('/'); out.push({ k: 'streifen', t: `LED-Streifen ${fmt(strips.reduce((a, s) => a + stripLen(s), 0) / 10, 0)} cm (${wds} mm)`, p: up(m) }); }
-    const sh = shaftInfo(); if (sh && plateOn) out.push({ k: 'schacht', t: 'Einführschacht', p: up([sh.x, sh.y, (floorZ() + sh.top) / 2]) });
+    const sh = shaftInfo(); if (sh && plateOn) out.push({ k: 'schacht', t: 'Einführkanal', p: up([sh.E[0], sh.E[1], (floorZ() + sh.top) / 2]) });
     if (swAt && (sw.shape !== 'none' || sw.id === 'touch')) out.push({ k: 'schalter', t: sw.id === 'touch' ? 'Touch TTP223' : sw.name, p: up(swAt.pos) });
     if (usb && usbAt) out.push({ k: 'buchse', t: USB_TYPES.find((u) => u.id === usbType)!.name, p: up(usbAt.pos) });
     if (esp && espHolder && plateOn) { const e = espP(); out.push({ k: 'esp', t: 'ESP32-C3', p: up([e.x, e.y, floorZ() + plate.t + 5]) }); }
@@ -393,7 +447,10 @@ export function mountLamp(root: HTMLElement) {
       }
       for (const s of strips) st.push(toIndexed(stripGhost(w, s)));
       const shaftG: IndexedMesh[] = [], usbG: IndexedMesh[] = [];
-      if (strips.length && plateOn) { const sh = shaftInfo(); if (sh && sh.top > floorZ() + 3) { const sw2 = sh.wd + 1.5; shaftG.push(toIndexed(w.Manifold.cube([sw2, 5, sh.top - floorZ()], false).translate([sh.x - sw2 / 2, sh.y - 2.5, floorZ()]))); } }
+      if (strips.length && plateOn) {
+        const zt = floorZ() + plate.t + plate.cavity, cv = shaftCurve(w, zt);
+        if (cv) { shaftG.push(toIndexed(tubeChain(w, cv, cv.wd + 1.4, 3.4))); shaftG.push(toIndexed(w.Manifold.cube([cv.wd + 1.4, 3.4, zt - floorZ() - plate.t], true).rotate([0, 0, Math.atan2(cv.b[1], cv.b[0]) * 180 / Math.PI]).translate([cv.P0[0], cv.P0[1], (zt + floorZ() + plate.t) / 2]))); }
+      }
       if (pendingA) st.push(toIndexed(w.Manifold.sphere(2, 16).translate(pendingA.pos)));
       const sb = switchBody(w) ?? (swAt && sw.id === 'touch' ? place(w.Manifold.cube([touchW, touchH, 1.6], true).translate([0, 0, -1.2 - 0.8]).add(w.Manifold.cube([6, 4, 1.2], true).translate([0, 0, -1.2 - 2.2])), swAt) : null);
       if (sb) sws.push(toIndexed(sb));
@@ -714,13 +771,18 @@ export function mountLamp(root: HTMLElement) {
       }
       // LED-Streifen: Einführschacht senkrecht von unten (Hohlraum im Boden/Sockel) bis innen an den Streifen;
       // ein Rohr drumherum überbrückt Luft zwischen Figur und Boden (z. B. unter dem Rock)
-      let shaftCut: Manifold | null = null;
-      const sh = shaftInfo();
-      if (sh && sh.top - zFloor > 3) {
-        const L = sh.top - zFloor, sw2 = sh.wd + 1.5, sd2 = 5;
-        shaftCut = w.Manifold.cube([sw2, sd2, L + 0.8], false).translate([sh.x - sw2 / 2, sh.y - sd2 / 2, zFloor]);
-        posts.push(w.Manifold.cube([sw2 + 4, sd2 + 4, Math.max(1, L - 1.5)], false).translate([sh.x - sw2 / 2 - 2, sh.y - sd2 / 2 - 2, zFloor]));
-        if (sh.far > 12) notes.push(`Der Einführschacht steht ${fmt(sh.far, 0)} mm neben dem Streifen – mit „✋ Schacht verschieben“ näher an den Streifen setzen.`);
+      let shaftCut: Manifold | null = null, shaftDown: Manifold | null = null;
+      const zTopCav = zFloor + (plateOn ? plate.t + plate.cavity : 0);
+      const cv = strips.length ? shaftCurve(w, zTopCav) : null;
+      if (cv) {
+        const W = cv.wd + 1.4, T = 3.4;
+        shaftCut = tubeChain(w, cv, W, T);
+        posts.push(tubeChain(w, cv, W + 3.2, T + 3.2));
+        // senkrechtes Stück von der Kanal-Öffnung hinunter in den Hohlraum (erst nach der Bodenplatte schneiden)
+        const hDown = zTopCav - (zFloor + plate.t + 1);
+        if (hDown > 0) shaftDown = w.Manifold.cube([W, T, hDown + 1], true).rotate([0, 0, Math.atan2(cv.b[1], cv.b[0]) * 180 / Math.PI]).translate([cv.P0[0], cv.P0[1], zFloor + plate.t + 1 + (hDown + 1) / 2]);
+        if (cv.far > 12) notes.push(`Der Einführkanal liegt ${fmt(cv.far, 0)} mm neben dem Streifen – mit „✋ Schacht verschieben“ näher an den Streifen setzen.`);
+        notes.push(`Einführkanal ${fmt(W, 1)} × ${fmt(T, 1)} mm im Bogen (Radius ca. ${fmt(Math.max(cv.R, 8), 0)} mm) bis in die Führung – Streifen mit der LED-Seite nach oben von unten einschieben.`);
       }
       // Rohre und Kanäle enden an der Hohlraum-Decke (sonst stehen sie im Hohlraum bzw. stören Halter und Platte)
       const above = w.Manifold.cube([1e4, 1e4, 1e4], true).translate([0, 0, zFloor + (plateOn ? plate.t + plate.cavity - 0.5 : 0) + 5e3]);
@@ -730,18 +792,18 @@ export function mountLamp(root: HTMLElement) {
       if (shaftCut) cuts.push(shaftCut.intersect(above));
       for (const s of strips) { const c = s.mode === 'wall' ? (didHollow ? null : stripCut(w, s, 'chan')) : stripCut(w, s); if (c) cuts.push(c); }
       const sb = switchBody(w); if (sb) cuts.push(sb);
-      // Touch-Sensor TTP223: Tasche von innen (1,2 mm Haut bleibt) + Klick-Rahmen mit Rastnasen
-      let touchFrame: Manifold | null = null;
+      // Touch-Sensor TTP223: Tasche von innen (1,2 mm Haut bleibt) + Klick-Rahmen mit Rastnasen.
+      // Tasche und Rahmen erst NACH der Bodenplatte, sonst verkleinert die Tasche den Hohlraum und es entsteht ein geschlossener Kasten.
+      let touchFrame: Manifold | null = null, touchCut: Manifold | null = null;
       if (sw.id === 'touch' && swAt) {
         const skin = 1.2, pcb = 1.6, W2 = touchW + 0.4, H2 = touchH + 0.4, fr = 1.4, fh = pcb + 1.3;
-        cuts.push(place(w.Manifold.cube([W2, H2, 40], true).translate([0, 0, -skin - 20]), swAt));
+        touchCut = place(w.Manifold.cube([W2, H2, 26], true).translate([0, 0, -skin - 13]), swAt);
         const ring = w.Manifold.cube([W2 + 2 * fr, H2 + 2 * fr, fh], true).subtract(w.Manifold.cube([W2, H2, fh + 2], true));
         const lip = (sx: number) => w.Manifold.cube([0.7, H2 * 0.5, 0.8], true).translate([sx * (W2 / 2 - 0.35 + 0.01), 0, -fh / 2 + 0.4]);
         touchFrame = place(ring.add(lip(1)).add(lip(-1)).translate([0, 0, -skin - fh / 2]), swAt);
         if (!hollow) notes.push('Touch-Halterung: Figur „aushöhlen“, sonst kommt man von innen nicht an die Tasche.');
       }
       if (cuts.length) M = M.subtract(w.Manifold.union(cuts));
-      if (touchFrame) M = M.add(touchFrame);
       let plateM: Manifold | null = null, pw = '';
       if (plateOn) {
         await busy('Bodenplatte …');
@@ -760,6 +822,7 @@ export function mountLamp(root: HTMLElement) {
           r = basePlate(w, M, opts);
         }
         M = r.model; plateM = r.plate; pw = r.warn ?? '';
+        if (shaftDown) M = M.subtract(shaftDown);
         if (usbOk && usbAt) {
           const uc = usbBody(w, false);
           M = M.subtract(uc); if (plateM) plateM = plateM.subtract(uc);
@@ -767,6 +830,8 @@ export function mountLamp(root: HTMLElement) {
           if (usbAt.pos[2] > top + 2 && !hollow) notes.push('Die Buchse sitzt über dem Hohlraum – Figur aushöhlen oder einen Kabelweg zur Elektronik vorsehen.');
         }
       } else if (usb && usbAt) { const uc = usbBody(w, false); M = M.subtract(uc); }
+      if (touchCut) { M = M.subtract(touchCut); if (touchFrame) M = M.add(touchFrame); }
+      if (hollow && didHollow) notes.push('Slicer: Stützen auf „nur auf Druckbett“ stellen – Stützen im geschlossenen Inneren der Figur bekommt man nicht mehr heraus. Die Hohlraum-Decke im Boden ist als 45°-Dach geformt und braucht keine Stützen.');
       if (!lights.length && !strips.length) notes.push('Noch kein Leuchtmittel gesetzt – nur Figur und Bodenplatte erzeugt.');
       if (notes.length) pw = [pw, ...notes].filter(Boolean).join(' ');
       if (M.status() !== 'NoError' || M.isEmpty()) throw new Error('Ergebnis ist ungültig.');
@@ -957,7 +1022,7 @@ export function mountLamp(root: HTMLElement) {
     const ck = root.querySelector<HTMLButtonElement>('#l-check'); if (ck) ck.onclick = () => check();
     const st = root.querySelector<HTMLSelectElement>('#l-stype'); if (st) st.onchange = () => { sType = STRIP_TYPES.find((t) => t.id === st.value)!; sWidth = sType.width; if (!sType.volts.includes(sVolt)) sVolt = sType.volts[sType.volts.length > 1 ? 1 : 0]; panel(); };
     const ssd = root.querySelector<HTMLSelectElement>('#l-sside'); if (ssd) ssd.onchange = () => { sSide = ssd.value as 'belly' | 'back'; };
-    const swd = root.querySelector<HTMLSelectElement>('#l-swd'); if (swd) swd.onchange = () => { sWidth = +swd.value; panel(); };
+    const swd = root.querySelector<HTMLSelectElement>('#l-swd'); if (swd) swd.onchange = () => { sWidth = +swd.value; for (const x of strips) x.wd = sWidth; result = null; ghosts(); panel(); };
     const sv = root.querySelector<HTMLSelectElement>('#l-svolt'); if (sv) sv.onchange = () => { sVolt = +sv.value as Volt; panel(); };
     const si = root.querySelector<HTMLSelectElement>('#l-sin'); if (si) si.onchange = () => { sMode = si.value as StripMode; panel(); };
     const au = root.querySelector<HTMLButtonElement>('#l-auto'); if (au) au.onclick = () => autoPlace();
