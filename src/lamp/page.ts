@@ -26,6 +26,23 @@ const STRIP_MODES: { id: StripMode; name: string }[] = [
   { id: 'chan', name: 'Kanal innen, 1,2 mm unter der Oberfläche (massive Figur)' },
   { id: 'out', name: 'offene Nut außen (2,5 mm, mit Diffusor)' },
 ];
+type LayerKey = 'figur' | 'sockel' | 'rohr' | 'platte' | 'saeule' | 'fassung' | 'leucht' | 'streifen' | 'schacht' | 'schalter' | 'buchse' | 'esp' | 'mess';
+const LAYER_COL: Record<LayerKey, number> = { figur: 0xd9a840, sockel: 0xb98cff, rohr: 0xff5d73, platte: 0x5aa9e6, saeule: 0xffe08a, fassung: 0x9aa3b2, leucht: 0xffd84d, streifen: 0xff9f43, schacht: 0x4fd1c5, schalter: 0x3d9bff, buchse: 0x8fd14f, esp: 0x2fbf71, mess: 0x2fbf71 };
+const LAYERS: { k: LayerKey; name: string; tip: string }[] = [
+  { k: 'figur', name: 'Figur', tip: 'die gedruckte Figur' },
+  { k: 'sockel', name: 'Sockel', tip: 'Sockel unter der Figur (gedruckt, gehört zur Figur)' },
+  { k: 'rohr', name: 'Rohr (Schacht/Kabel)', tip: 'Wand um Einführschacht und Kabelweg – überbrückt Luft zwischen Figur und Boden (gedruckt)' },
+  { k: 'platte', name: 'Bodenplatte', tip: 'abnehmbare Bodenplatte (eigenes Teil)' },
+  { k: 'saeule', name: 'Lichtsäule', tip: 'Lichtsäule (eigenes Teil)' },
+  { k: 'fassung', name: 'Fassung', tip: 'Fassung bzw. Modul – wird nicht gedruckt' },
+  { k: 'leucht', name: 'Leuchtmittel', tip: 'Lampe/LED – wird nicht gedruckt' },
+  { k: 'streifen', name: 'LED-Streifen', tip: 'LED-Streifen – wird nicht gedruckt' },
+  { k: 'schacht', name: 'Einführschacht', tip: 'Öffnung von unten zum Einschieben des Streifens' },
+  { k: 'schalter', name: 'Schalter / Touch', tip: 'Schalter oder Touch-Platine – wird nicht gedruckt' },
+  { k: 'buchse', name: 'Buchse', tip: 'Strom-Buchse – wird nicht gedruckt' },
+  { k: 'esp', name: 'ESP32', tip: 'ESP32-C3 auf dem Halter – wird nicht gedruckt' },
+  { k: 'mess', name: 'Messlinien', tip: 'Linien der Messung' },
+];
 interface Strip { id: number; def: LightDef; a: V3; b: V3; n: V3; type: StripType; volt: Volt; mode: StripMode; wd: number; path?: SurfPt[] }
 const STRIP_WIDTHS = [5, 8, 10, 12, 15, 16];
 
@@ -51,7 +68,10 @@ export function mountLamp(root: HTMLElement) {
   let footPoly: { polys: [number, number][][]; z0: number } | null = null;
   const plate: PlateOpts = { ...PLATE_DEFAULT, cavity: 25, wall: 4, join: 'snap' };
   let nextId = 1;
-  let result: { model: IndexedMesh; plate: IndexedMesh | null; extra?: IndexedMesh[] } | null = null;
+  const vis: Record<LayerKey | 'labels', boolean> = { ...Object.fromEntries(LAYERS.map((L) => [L.k, true])), labels: false } as Record<LayerKey | 'labels', boolean>;
+  try { Object.assign(vis, JSON.parse(localStorage.getItem('kp-lamp-layers') ?? '{}')); } catch { /* egal */ }
+  let layersOpen = true;
+  let result: { model: IndexedMesh; plate: IndexedMesh | null; extra?: IndexedMesh[]; parts?: { figur: IndexedMesh; sockel?: IndexedMesh; rohr?: IndexedMesh } } | null = null;
   let msg = '', msgLevel: 'ok' | 'warn' | 'error' = 'ok';
   let srcMesh: IndexedMesh | null = null;
   let scaleHint = '';
@@ -82,7 +102,7 @@ export function mountLamp(root: HTMLElement) {
     <div class="work">
       <div id="l-viewer" class="viewer"><div id="l-busy" class="busy" hidden><div class="spinner"></div><span id="l-busy-msg">Berechne …</span></div>
         <div id="l-ctx" class="ctxmenu" hidden></div>
-        <div class="legend"><i style="background:#9aa3b2"></i> Fassung/Modul (nicht gedruckt) <i style="background:#ffd84d"></i> Leuchtmittel <i style="background:#ff9f43"></i> LED-Streifen <i style="background:#3d9bff"></i> Schalter</div></div>
+        <div id="l-layers" class="layers"></div></div>
       <div id="l-panel" class="panel"></div>
     </div>`;
   const q = <T extends HTMLElement>(s: string) => root.querySelector(s) as T;
@@ -329,6 +349,36 @@ export function mountLamp(root: HTMLElement) {
     panel();
   }
 
+  // ---------- Ebenen (ein-/ausblenden, Beschriftung) ----------
+  function labelList(dz: number): { k: LayerKey; t: string; p: V3 }[] {
+    const out: { k: LayerKey; t: string; p: V3 }[] = [];
+    const up = (p: V3, d = 0): V3 => [p[0], p[1], p[2] + dz + d];
+    const box = (m: IndexedMesh) => { const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]; const a = m.positions; for (let i = 0; i < a.length; i += 3) for (let k = 0; k < 3; k++) { b[k] = Math.min(b[k], a[i + k]); b[k + 3] = Math.max(b[k + 3], a[i + k]); } return b; };
+    const ctr = (m: IndexedMesh): V3 => { const b = box(m); return [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2]; };
+    const wb = wbox();
+    out.push({ k: 'figur', t: 'Figur', p: up([(wb.min[0] + wb.max[0]) / 2, (wb.min[1] + wb.max[1]) / 2, wb.max[2]], 2) });
+    for (const l of lights) out.push({ k: l.def.column ? 'saeule' : 'fassung', t: l.def.column ? 'Lichtsäule' : l.def.name, p: up(l.pos) });
+    if (strips.length) { const all = strips.flatMap((s) => stripPath(s).map((q) => q.pos)); const m = all[Math.floor(all.length / 2)] ?? strips[0].a; const wds = [...new Set(strips.map((s) => s.wd))].join('/'); out.push({ k: 'streifen', t: `LED-Streifen ${fmt(strips.reduce((a, s) => a + stripLen(s), 0) / 10, 0)} cm (${wds} mm)`, p: up(m) }); }
+    const sh = shaftInfo(); if (sh && plateOn) out.push({ k: 'schacht', t: 'Einführschacht', p: up([sh.x, sh.y, (floorZ() + sh.top) / 2]) });
+    if (swAt && (sw.shape !== 'none' || sw.id === 'touch')) out.push({ k: 'schalter', t: sw.id === 'touch' ? 'Touch TTP223' : sw.name, p: up(swAt.pos) });
+    if (usb && usbAt) out.push({ k: 'buchse', t: USB_TYPES.find((u) => u.id === usbType)!.name, p: up(usbAt.pos) });
+    if (esp && espHolder && plateOn) { const e = espP(); out.push({ k: 'esp', t: 'ESP32-C3', p: up([e.x, e.y, floorZ() + plate.t + 5]) }); }
+    if (result?.parts?.sockel) out.push({ k: 'sockel', t: 'Sockel', p: ctr(result.parts.sockel) });
+    else if (!result && plinthExpected() && footPoly) { const [cx, cy] = midXY(); out.push({ k: 'sockel', t: 'Sockel (Vorschau)', p: [cx + plinthOff[0], cy + plinthOff[1], footPoly.z0 - plinthH() / 2] }); }
+    if (result?.parts?.rohr) out.push({ k: 'rohr', t: 'Rohr um Schacht/Kabel', p: ctr(result.parts.rohr) });
+    if (result?.plate) out.push({ k: 'platte', t: 'Bodenplatte', p: ctr(result.plate) });
+    return out;
+  }
+  function renderLayers(has: Partial<Record<LayerKey, boolean>>) {
+    const box = q('#l-layers');
+    const rows = LAYERS.filter((L) => has[L.k]).map((L) => `<label title="${L.tip}"><input type="checkbox" data-layer="${L.k}" ${vis[L.k] ? 'checked' : ''}><i style="background:#${LAYER_COL[L.k].toString(16).padStart(6, '0')}"></i>${L.name}</label>`).join('');
+    box.innerHTML = `<div class="lh"><b>Ebenen</b><button class="lt" title="ein-/ausklappen">${layersOpen ? '▾' : '▸'}</button></div>` + (layersOpen ? `<div class="lr">${rows}<label class="sep"><input type="checkbox" data-layer="labels" ${vis.labels ? 'checked' : ''}>Beschriftungen im Bild</label><div class="la"><button data-lall="1">alle</button><button data-lall="0">nur Innenteile</button></div></div>` : '');
+    box.querySelector<HTMLButtonElement>('.lt')!.onclick = () => { layersOpen = !layersOpen; renderLayers(has); };
+    box.querySelectorAll<HTMLInputElement>('[data-layer]').forEach((x) => (x.onchange = () => { vis[x.dataset.layer as LayerKey | 'labels'] = x.checked; saveVis(); ghosts(); }));
+    box.querySelectorAll<HTMLButtonElement>('[data-lall]').forEach((b) => (b.onclick = () => { const all = b.dataset.lall === '1'; for (const L of LAYERS) vis[L.k] = all || !['figur', 'sockel'].includes(L.k); saveVis(); ghosts(); }));
+  }
+  const saveVis = () => { try { localStorage.setItem('kp-lamp-layers', JSON.stringify(vis)); } catch { /* egal */ } };
+
   // ---------- Vorschau ----------
   async function ghosts() {
     viewer.clearOverlays();
@@ -342,11 +392,12 @@ export function mountLamp(root: HTMLElement) {
         const b = lightBodies(w, l, 0); if (b.sock) socks.push(toIndexed(place(b.sock, l))); bulbs.push(toIndexed(place(b.bulb, l)));
       }
       for (const s of strips) st.push(toIndexed(stripGhost(w, s)));
-      if (strips.length && plateOn && !result) { const sh = shaftInfo(); if (sh && sh.top > floorZ() + 3) { const sw2 = sh.wd + 1.5; st.push(toIndexed(w.Manifold.cube([sw2, 5, sh.top - floorZ()], false).translate([sh.x - sw2 / 2, sh.y - 2.5, floorZ()]))); } }
+      const shaftG: IndexedMesh[] = [], usbG: IndexedMesh[] = [];
+      if (strips.length && plateOn) { const sh = shaftInfo(); if (sh && sh.top > floorZ() + 3) { const sw2 = sh.wd + 1.5; shaftG.push(toIndexed(w.Manifold.cube([sw2, 5, sh.top - floorZ()], false).translate([sh.x - sw2 / 2, sh.y - 2.5, floorZ()]))); } }
       if (pendingA) st.push(toIndexed(w.Manifold.sphere(2, 16).translate(pendingA.pos)));
       const sb = switchBody(w) ?? (swAt && sw.id === 'touch' ? place(w.Manifold.cube([touchW, touchH, 1.6], true).translate([0, 0, -1.2 - 0.8]).add(w.Manifold.cube([6, 4, 1.2], true).translate([0, 0, -1.2 - 2.2])), swAt) : null);
       if (sb) sws.push(toIndexed(sb));
-      if (usb && usbAt) sws.push(toIndexed(usbBody(w, true)));
+      if (usb && usbAt) usbG.push(toIndexed(usbBody(w, true)));
       const parts: IndexedMesh[] = [];
       if (esp && espHolder && plateOn) { const e = espP(), z = floorZ() + plate.t; parts.push(toIndexed(w.Manifold.cube([22.5, 18, 1.6], true).add(w.Manifold.cube([9, 3.4, 3.2], true).translate([11.25 - 3.5, 0, 2.4])).rotate([0, 0, e.ang]).translate([e.x, e.y, z + 3]))); }
       let plinthG: IndexedMesh | null = null;
@@ -354,19 +405,35 @@ export function mountLamp(root: HTMLElement) {
       // nach dem Erzeugen mit Sockel liegt alles um die Sockelhöhe höher
       const dz = result ? zShift : 0;
       const sh = (a: IndexedMesh[]) => dz ? a.map((m) => { const p = new Float32Array(m.positions); for (let i = 2; i < p.length; i += 3) p[i] += dz; return { positions: p, indices: m.indices }; }) : a;
-      if (socks.length) viewer.addOverlay(sh(socks), 0x9aa3b2, 0.85);
-      if (bulbs.length) viewer.addOverlay(sh(bulbs), 0xffd84d, 0.55);
-      if (st.length) viewer.addOverlay(sh(st), 0xff9f43, 0.9);
-      if (sws.length) viewer.addOverlay(sh(sws), 0x3d9bff, 0.8);
-      if (parts.length) viewer.addOverlay(sh(parts), 0x2fbf71, 0.85);
-      if (plinthG) viewer.addOverlay([plinthG], 0xb98cff, 0.3);
-      if (measLines) viewer.addLines(measLines, 0x2fbf71);
+      // fertige Lampe: Geister verdeckt zeichnen (Innenteile nur mit Röntgen oder ausgeblendeter Figur sichtbar)
+      const dt = !!result;
+      const has: Partial<Record<LayerKey, boolean>> = { figur: true };
+      const draw = (k: LayerKey, a: IndexedMesh[], col: number, op: number) => { if (!a.length) return; has[k] = true; if (vis[k]) viewer.addOverlay(sh(a), col, op, dt); };
+      draw('fassung', socks, LAYER_COL.fassung, 0.85);
+      draw('leucht', bulbs, LAYER_COL.leucht, 0.55);
+      draw('streifen', st, LAYER_COL.streifen, 0.9);
+      draw('schacht', shaftG, LAYER_COL.schacht, 0.9);
+      draw('schalter', sws, LAYER_COL.schalter, 0.8);
+      draw('buchse', usbG, LAYER_COL.buchse, 0.85);
+      draw('esp', parts, LAYER_COL.esp, 0.85);
+      if (plinthG) { has.sockel = true; if (vis.sockel) viewer.addOverlay([plinthG], LAYER_COL.sockel, 0.3); }
+      if (result) {
+        const rp = result.parts;
+        if (rp?.sockel) { has.sockel = true; if (vis.sockel) viewer.addSolid(rp.sockel, LAYER_COL.sockel); }
+        if (rp?.rohr) { has.rohr = true; if (vis.rohr) viewer.addSolid(rp.rohr, LAYER_COL.rohr); }
+        if (result.plate) { has.platte = true; if (vis.platte) viewer.addSolid(result.plate, LAYER_COL.platte); }
+        if (result.extra?.length) { has.saeule = true; if (vis.saeule) for (const x of result.extra) viewer.addSolid(x, LAYER_COL.saeule); }
+      }
+      viewer.setMainVisible(vis.figur);
+      if (measLines) { has.mess = true; if (vis.mess) viewer.addLines(measLines, 0x2fbf71); }
+      if (vis.labels) for (const L of labelList(dz)) if (vis[L.k] && (has[L.k] || (L.k === 'fassung' && has.leucht) || (L.k === 'saeule' && has.fassung))) viewer.addLabel(L.t, L.p, '#' + LAYER_COL[L.k].toString(16).padStart(6, '0'));
+      renderLayers(has);
     } catch (e) { say((e as Error).message, 'error'); }
     gc.end();
   }
   function showModel(recenter = false) {
     if (!store.model) return;
-    const m = result ? mergeMeshes([result.model, ...(result.plate ? [result.plate] : []), ...(result.extra ?? [])]) : getWork();
+    const m = result ? result.parts?.figur ?? result.model : getWork();
     viewer.show(m, undefined, undefined, recenter);
     ghosts();
     syncGizmo();
@@ -622,6 +689,7 @@ export function mountLamp(root: HTMLElement) {
       if (strips.some((s) => s.mode === 'wall') && !didHollow) notes.push('LED-Streifen „innen an der Wand“: Figur ist nicht ausgehöhlt – stattdessen Kanal 1,2 mm unter der Oberfläche.');
       if (ribs.length) M = M.add(w.Manifold.union(ribs));
       let zFloor = M.boundingBox().min[2];
+      const zFig = zFloor;
       if (plinthUsed) {
         await busy('Sockel unter der Figur …');
         const p = addPlinth(w, M, { t: plate.t, cavity: plate.cavity, margin: plinthMargin, shift: plinthOff });
@@ -656,7 +724,8 @@ export function mountLamp(root: HTMLElement) {
       }
       // Rohre und Kanäle enden an der Hohlraum-Decke (sonst stehen sie im Hohlraum bzw. stören Halter und Platte)
       const above = w.Manifold.cube([1e4, 1e4, 1e4], true).translate([0, 0, zFloor + (plateOn ? plate.t + plate.cavity - 0.5 : 0) + 5e3]);
-      if (posts.length) M = M.add(w.Manifold.union(posts).intersect(above));
+      const postsU = posts.length ? w.Manifold.union(posts).intersect(above) : null;
+      if (postsU) M = M.add(postsU);
       if (cables.length) cuts.push(w.Manifold.union(cables).intersect(above));
       if (shaftCut) cuts.push(shaftCut.intersect(above));
       for (const s of strips) { const c = s.mode === 'wall' ? (didHollow ? null : stripCut(w, s, 'chan')) : stripCut(w, s); if (c) cuts.push(c); }
@@ -705,7 +774,15 @@ export function mountLamp(root: HTMLElement) {
       zShift = -Math.min(M.boundingBox().min[2], plateM ? plateM.boundingBox().min[2] : Infinity, 0);
       if (zShift) { M = M.translate([0, 0, zShift]); if (plateM) plateM = plateM.translate([0, 0, zShift]); }
       if (extra.length && zShift) for (let i = 0; i < extra.length; i++) { const p = new Float32Array(extra[i].positions); for (let k = 2; k < p.length; k += 3) p[k] += zShift; extra[i] = { positions: p, indices: extra[i].indices }; }
-      result = { model: toIndexed(M), plate: plateM ? toIndexed(plateM) : null, extra };
+      // Anzeige: Figur, Sockel und Rohr getrennt (zum Ein-/Ausblenden), Export bleibt ein Teil
+      let parts: { figur: IndexedMesh; sockel?: IndexedMesh; rohr?: IndexedMesh } | undefined;
+      try {
+        let F = M; let S: Manifold | null = null, R: Manifold | null = null;
+        if (plinthUsed) { const below = w.Manifold.cube([1e4, 1e4, 1e4], true).translate([0, 0, zFig + zShift + 0.05 - 5e3]); S = M.intersect(below); F = F.subtract(below); }
+        if (postsU) { const pu = zShift ? postsU.translate([0, 0, zShift]) : postsU; R = F.intersect(pu); F = F.subtract(pu); }
+        if (S || R) parts = { figur: toIndexed(F), sockel: S && !S.isEmpty() ? toIndexed(S) : undefined, rohr: R && !R.isEmpty() ? toIndexed(R) : undefined };
+      } catch { parts = undefined; }
+      result = { model: toIndexed(M), plate: plateM ? toIndexed(plateM) : null, extra, parts };
       say(`Lampe erzeugt: ${lights.length} Leuchtmittel, ${strips.length} LED-Streifen${sb ? ', Schalter-Ausschnitt' : ''}${plateOn ? `, Bodenplatte (${PLATE_JOINS.find((j) => j.id === plate.join)!.name})` : ''}.${pw ? ' ' + pw : ''}`, pw ? 'warn' : 'ok');
       if (result) { built.set(snap(), { result, zShift, plinthUsed, msg, lvl: msgLevel }); if (built.size > 12) built.delete(built.keys().next().value!); }
     } catch (e) { say((e as Error).message, 'error'); }
@@ -945,7 +1022,7 @@ export function mountLamp(root: HTMLElement) {
   const hist: string[] = [];
   let hIdx = -1, restoring = false;
   /** erzeugte Varianten je Zustand, damit man beim Blättern das fertige Ergebnis vergleichen kann */
-  const built = new Map<string, { result: { model: IndexedMesh; plate: IndexedMesh | null; extra?: IndexedMesh[] }; zShift: number; plinthUsed: boolean; msg: string; lvl: 'ok' | 'warn' | 'error' }>();
+  const built = new Map<string, { result: { model: IndexedMesh; plate: IndexedMesh | null; extra?: IndexedMesh[]; parts?: { figur: IndexedMesh; sockel?: IndexedMesh; rohr?: IndexedMesh } }; zShift: number; plinthUsed: boolean; msg: string; lvl: 'ok' | 'warn' | 'error' }>();
   function snap() {
     return JSON.stringify({
       L: lights.map((l) => ({ id: l.id, d: l.def.id, b: l.bulb?.id, pos: l.pos, n: l.n, sink: l.sink, cut: l.cut, cable: l.cable, dims: l.dims })),

@@ -182,13 +182,13 @@ export class Viewer {
   }
 
   /** Zusätzliche, halbtransparente Körper (Modifier, Erzwinger) im selben Koordinatensystem wie das Modell. */
-  addOverlay(meshes: IndexedMesh[], color: number, opacity = 0.35) {
+  addOverlay(meshes: IndexedMesh[], color: number, opacity = 0.35, depthTest = false) {
     for (const m of meshes) {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(m.positions, 3));
       g.setIndex(new THREE.BufferAttribute(m.indices, 1));
       g.computeVertexNormals();
-      const mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color, transparent: true, opacity, depthWrite: false, depthTest: false }));
+      const mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color, transparent: true, opacity, depthWrite: false, depthTest }));
       mesh.position.copy(this.offset);
       mesh.renderOrder = 5;
       this.model.add(mesh);
@@ -218,6 +218,38 @@ export class Viewer {
     this.xrayOn = on;
     const m = this.model.children[0] as THREE.Mesh | undefined;
     if (m) this.applyXray(m);
+    for (const c of this.model.children) if (c.userData.solid) this.applyXray(c as THREE.Mesh);
+  }
+  /** Festes (gedrucktes) Teil zusätzlich zum Hauptmodell, folgt der Röntgen-Ansicht. */
+  addSolid(m: IndexedMesh, color = 0xd9a840) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(m.positions, 3));
+    g.setIndex(new THREE.BufferAttribute(m.indices, 1));
+    const ng = g.toNonIndexed(); ng.computeVertexNormals();
+    const mesh = new THREE.Mesh(ng, new THREE.MeshStandardMaterial({ color, roughness: 0.75, metalness: 0.05, side: THREE.DoubleSide }));
+    mesh.userData.solid = true;
+    mesh.position.copy(this.offset);
+    this.applyXray(mesh);
+    this.model.add(mesh);
+  }
+  /** Hauptmodell ein-/ausblenden (Klicks treffen es weiterhin). */
+  setMainVisible(v: boolean) { const m = this.model.children[0]; if (m) m.visible = v; }
+  /** Beschriftung im 3D-Bild (immer sichtbar, feste Bildschirmgröße). */
+  addLabel(text: string, pos: [number, number, number], color = '#ffffff') {
+    const cv = document.createElement('canvas'), ctx = cv.getContext('2d')!;
+    const fs = 44; ctx.font = `600 ${fs}px system-ui, sans-serif`;
+    const tw = Math.ceil(ctx.measureText(text).width) + 28;
+    cv.width = tw; cv.height = fs + 22;
+    ctx.font = `600 ${fs}px system-ui, sans-serif`;
+    ctx.fillStyle = 'rgba(15,18,24,0.78)'; ctx.beginPath(); ctx.roundRect(0, 0, cv.width, cv.height, 14); ctx.fill();
+    ctx.fillStyle = color; ctx.textBaseline = 'middle'; ctx.fillText(text, 14, cv.height / 2 + 2);
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, sizeAttenuation: false }));
+    const h = 0.021; sp.scale.set((h * cv.width) / cv.height, h, 1);
+    sp.center.set(0.5, -0.2);
+    sp.position.set(pos[0], pos[1], pos[2]).add(this.offset);
+    sp.renderOrder = 30;
+    this.model.add(sp);
   }
   private applyXray(m: THREE.Mesh) {
     const mat = m.material as THREE.MeshStandardMaterial;
