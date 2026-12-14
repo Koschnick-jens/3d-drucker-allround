@@ -84,6 +84,9 @@ export function mountLamp(root: HTMLElement) {
   let work: IndexedMesh | null = null;
   let workFor: IndexedMesh | null = null;
   let measLines: Float32Array | null = null;
+  let gGap: number | null = null, gH = 1.5, gLip = 1.0;
+  /** Innenabstand der L-Leisten: frei einstellbar, sonst Streifenbreite + 0,3 mm */
+  const gapFor = (wd: number) => gGap ?? wd + 0.3;
   let sType: StripType = STRIP_TYPES[0], sVolt: Volt = 12, sMode: StripMode = 'wall', sWidth = STRIP_TYPES[0].width, sSide: 'belly' | 'back' = 'belly';
 
   root.innerHTML = `
@@ -180,9 +183,14 @@ export function mountLamp(root: HTMLElement) {
     if (mode === 'chan') return band(w, P, wd, 1.2, 4.2).add(band(w, P.slice(0, 3), wd, -1, 4.2));
     return null;
   }
+  /** L-Leisten innen an der Wand: Abstand = Streifenbreite + Spiel, Höhe gH, oben gLip Überstand nach innen (hält den Streifen). */
   function stripRibs(w: ManifoldToplevel, s: Strip) {
-    const wd = s.wd + 0.6, P = stripPath(s);
-    return band(w, P, 1.2, HOLLOW_WALL - 0.4, HOLLOW_WALL + 1.6, -(wd / 2 + 0.6)).add(band(w, P, 1.2, HOLLOW_WALL - 0.4, HOLLOW_WALL + 1.6, wd / 2 + 0.6));
+    const G = gapFor(s.wd), rt = 1.2, lipT = 0.8, P = stripPath(s), parts: Manifold[] = [];
+    for (const sg of [-1, 1]) {
+      parts.push(band(w, P, rt, HOLLOW_WALL - 0.4, HOLLOW_WALL + gH + lipT, sg * (G / 2 + rt / 2)));
+      if (gLip > 0) parts.push(band(w, P, gLip + 0.4, HOLLOW_WALL + gH, HOLLOW_WALL + gH + lipT, sg * (G / 2 - gLip / 2 + 0.2)));
+    }
+    return w.Manifold.union(parts);
   }
   /** Vorschau: wo der Streifen liegt. */
   function stripGhost(w: ManifoldToplevel, s: Strip) {
@@ -313,7 +321,7 @@ export function mountLamp(root: HTMLElement) {
       const d = [ref[0] - bestP.pos[0], ref[1] - bestP.pos[1], ref[2] - bestP.pos[2]], l = Math.hypot(d[0], d[1], d[2]);
       if (l > 1e-6) tE = [d[0] / l, d[1] / l, d[2] / l];
     }
-    return { x: xy.x, y: xy.y, top, wd: Math.max(...strips.map((x) => x.wd)), far: bd, E, tE };
+    return { x: xy.x, y: xy.y, top, wd: Math.max(...strips.map((x) => x.wd)), far: bd, E, tE, nE: (bestP ? bestP.n : [0, 0, -1]) as V3 };
   }
   /** Einführkanal: von der Hohlraum-Decke (zTop) im weichen Bogen bis innen an den Streifen, tangential in Streifenrichtung.
    *  Breite = Streifenbreite; der Streifen biegt sich dabei nur über die flache Seite (leichte Richtung). */
@@ -345,16 +353,21 @@ export function mountLamp(root: HTMLElement) {
     pts.push([E[0] + tE[0] * 6, E[1] + tE[1] * 6, E[2] + tE[2] * 6]); tans.push(tE);
     pts.unshift([P0[0], P0[1], P0[2] - 2]); tans.unshift([0, 0, 1]);
     const bAx: V3 = [-th[1], th[0], 0];
-    return { pts, tans, b: bAx, P0, E, wd: sh.wd, R, far: sh.far };
+    // Rückseite des Streifens (zur Figurwand hin): Vorzeichen der Querachse u = b × t am Ende
+    const tl = tans[tans.length - 2], uE = [bAx[1] * tl[2] - bAx[2] * tl[1], bAx[2] * tl[0] - bAx[0] * tl[2], bAx[0] * tl[1] - bAx[1] * tl[0]];
+    const sg = uE[0] * sh.nE[0] + uE[1] * sh.nE[1] + uE[2] * sh.nE[2] >= 0 ? 1 : -1;
+    return { pts, tans, b: bAx, s: sg, P0, E, wd: sh.wd, R, far: sh.far };
   }
   /** Rechteck-Rohr entlang des Kanals (Breite W quer, Dicke T), als Kette konvexer Hüllen. */
-  function tubeChain(w: ManifoldToplevel, c: { pts: V3[]; tans: V3[]; b: V3 }, W: number, T: number) {
+  function tubeChain(w: ManifoldToplevel, c: { pts: V3[]; tans: V3[]; b: V3 }, W: number, T: number) { return rectChain(w, { ...c, s: 1 }, -W / 2, W / 2, -T / 2, T / 2); }
+  /** Rechteck [b0..b1] × [v0..v1] entlang des Kanals; v zeigt zur Rückseite des Streifens (zur Figurwand). */
+  function rectChain(w: ManifoldToplevel, c: { pts: V3[]; tans: V3[]; b: V3; s: number }, b0: number, b1: number, v0: number, v1: number) {
     const segs: Manifold[] = [];
     const ring = (i: number) => {
       const t = c.tans[i], b = c.b, p = c.pts[i];
-      let u = [b[1] * t[2] - b[2] * t[1], b[2] * t[0] - b[0] * t[2], b[0] * t[1] - b[1] * t[0]]; const ul = Math.hypot(u[0], u[1], u[2]) || 1; u = u.map((v) => v / ul);
+      let u = [b[1] * t[2] - b[2] * t[1], b[2] * t[0] - b[0] * t[2], b[0] * t[1] - b[1] * t[0]]; const ul = (Math.hypot(u[0], u[1], u[2]) || 1) * c.s; u = u.map((v) => v / ul);
       const out: V3[] = [];
-      for (const sw of [-W / 2, W / 2]) for (const su of [-T / 2, T / 2]) out.push([p[0] + b[0] * sw + u[0] * su, p[1] + b[1] * sw + u[1] * su, p[2] + b[2] * sw + u[2] * su]);
+      for (const sw of [b0, b1]) for (const su of [v0, v1]) out.push([p[0] + b[0] * sw + u[0] * su, p[1] + b[1] * sw + u[1] * su, p[2] + b[2] * sw + u[2] * su]);
       return out;
     };
     for (let i = 0; i + 1 < c.pts.length; i++) segs.push(w.Manifold.hull([...ring(i), ...ring(i + 1)]));
@@ -449,7 +462,7 @@ export function mountLamp(root: HTMLElement) {
       const shaftG: IndexedMesh[] = [], usbG: IndexedMesh[] = [];
       if (strips.length && plateOn) {
         const zt = floorZ() + plate.t + plate.cavity, cv = shaftCurve(w, zt);
-        if (cv) { shaftG.push(toIndexed(tubeChain(w, cv, cv.wd + 1.4, 3.4))); shaftG.push(toIndexed(w.Manifold.cube([cv.wd + 1.4, 3.4, zt - floorZ() - plate.t], true).rotate([0, 0, Math.atan2(cv.b[1], cv.b[0]) * 180 / Math.PI]).translate([cv.P0[0], cv.P0[1], (zt + floorZ() + plate.t) / 2]))); }
+        if (cv) { shaftG.push(toIndexed(rectChain(w, cv, -gapFor(cv.wd) / 2, gapFor(cv.wd) / 2, 1 - gH, 1))); shaftG.push(toIndexed(w.Manifold.cube([gapFor(cv.wd), gH, zt - floorZ() - plate.t], true).rotate([0, 0, Math.atan2(cv.b[1], cv.b[0]) * 180 / Math.PI]).translate([cv.P0[0], cv.P0[1], (zt + floorZ() + plate.t) / 2]))); }
       }
       if (pendingA) st.push(toIndexed(w.Manifold.sphere(2, 16).translate(pendingA.pos)));
       const sb = switchBody(w) ?? (swAt && sw.id === 'touch' ? place(w.Manifold.cube([touchW, touchH, 1.6], true).translate([0, 0, -1.2 - 0.8]).add(w.Manifold.cube([6, 4, 1.2], true).translate([0, 0, -1.2 - 2.2])), swAt) : null);
@@ -775,14 +788,20 @@ export function mountLamp(root: HTMLElement) {
       const zTopCav = zFloor + (plateOn ? plate.t + plate.cavity : 0);
       const cv = strips.length ? shaftCurve(w, zTopCav) : null;
       if (cv) {
-        const W = cv.wd + 1.4, T = 3.4;
-        shaftCut = tubeChain(w, cv, W, T);
-        posts.push(tubeChain(w, cv, W + 3.2, T + 3.2));
+        // offene Führung: Rückwand + zwei L-Leisten (Höhe gH, Überstand gLip oben), zur LED-Seite offen
+        const G = gapFor(cv.wd), rt = 1.2, lipT = 0.8, W = G, T = gH + lipT;
+        const vTop = 1 - gH - lipT;
+        posts.push(rectChain(w, cv, -(G / 2 + rt), G / 2 + rt, 1, 2.2));
+        for (const sg of [-1, 1]) {
+          posts.push(rectChain(w, cv, sg > 0 ? G / 2 : -(G / 2 + rt), sg > 0 ? G / 2 + rt : -G / 2, vTop, 2.2));
+          if (gLip > 0) posts.push(rectChain(w, cv, sg > 0 ? G / 2 - gLip : -G / 2, sg > 0 ? G / 2 : -G / 2 + gLip, vTop, 1 - gH));
+        }
+        shaftCut = rectChain(w, cv, -G / 2, G / 2, 1 - gH, 1.05);
         // senkrechtes Stück von der Kanal-Öffnung hinunter in den Hohlraum (erst nach der Bodenplatte schneiden)
         const hDown = zTopCav - (zFloor + plate.t + 1);
-        if (hDown > 0) shaftDown = w.Manifold.cube([W, T, hDown + 1], true).rotate([0, 0, Math.atan2(cv.b[1], cv.b[0]) * 180 / Math.PI]).translate([cv.P0[0], cv.P0[1], zFloor + plate.t + 1 + (hDown + 1) / 2]);
+        if (hDown > 0) shaftDown = w.Manifold.cube([W, T + 1.5, hDown + 1], true).rotate([0, 0, Math.atan2(cv.b[1], cv.b[0]) * 180 / Math.PI]).translate([cv.P0[0], cv.P0[1], zFloor + plate.t + 1 + (hDown + 1) / 2]);
         if (cv.far > 12) notes.push(`Der Einführkanal liegt ${fmt(cv.far, 0)} mm neben dem Streifen – mit „✋ Schacht verschieben“ näher an den Streifen setzen.`);
-        notes.push(`Einführkanal ${fmt(W, 1)} × ${fmt(T, 1)} mm im Bogen (Radius ca. ${fmt(Math.max(cv.R, 8), 0)} mm) bis in die Führung – Streifen mit der LED-Seite nach oben von unten einschieben.`);
+        notes.push(`Einführung als offene L-Führung (${fmt(G, 1)} mm innen, ${fmt(gH, 1)} mm hoch, ${fmt(gLip, 1)} mm Überstand) im Bogen (Radius ca. ${fmt(Math.max(cv.R, 8), 0)} mm) bis in die Führung – Streifen mit der LED-Seite nach oben von unten einschieben.`);
       }
       // Rohre und Kanäle enden an der Hohlraum-Decke (sonst stehen sie im Hohlraum bzw. stören Halter und Platte)
       const above = w.Manifold.cube([1e4, 1e4, 1e4], true).translate([0, 0, zFloor + (plateOn ? plate.t + plate.cavity - 0.5 : 0) + 5e3]);
@@ -940,6 +959,8 @@ export function mountLamp(root: HTMLElement) {
       ${isStrip ? `<label class="inline"><b>Streifentyp</b><select id="l-stype">${STRIP_TYPES.map((t) => `<option value="${t.id}" ${t.id === sType.id ? 'selected' : ''}>${t.name}</option>`).join('')}</select></label>
         <label class="inline"><b>Breite</b><select id="l-swd">${[...new Set([...STRIP_WIDTHS, sType.width])].sort((a, b) => a - b).map((x) => `<option value="${x}" ${x === sWidth ? 'selected' : ''}>${x} mm${x === sType.width ? ' (typisch)' : ''}</option>`).join('')}</select><span class="muted">Streifen nachmessen – gibt es mit 5, 8, 10, 12, 15 und 16 mm</span></label>
         <label class="inline"><b>Seite (Automatik)</b><select id="l-sside"><option value="belly" ${sSide === 'belly' ? 'selected' : ''}>Bauchseite (innen unten)</option><option value="back" ${sSide === 'back' ? 'selected' : ''}>Rücken (innen oben)</option></select></label>
+        <label class="inline" title="Zwei L-Leisten innen an der Wand und im Einführbogen, zur LED-Seite offen"><b>Führung</b>Abstand <input id="l-gplay" type="number" step="0.1" min="2" value="${fmt(gapFor(sWidth), 1).replace(',', '.')}" style="width:56px"> Höhe <input id="l-gh" type="number" step="0.1" min="0.5" value="${gH}" style="width:52px"> Überstand <input id="l-glip" type="number" step="0.1" min="0" value="${gLip}" style="width:52px"> mm</label>
+        <p class="muted">Abstand = lichte Weite zwischen den Leisten (${gGap == null ? 'automatisch Streifenbreite + 0,3 mm' : 'fest eingestellt'}${gGap != null && gGap < sWidth ? ' – ⚠ schmaler als der Streifen' : ''}). Höhe = Platz unter dem Überstand – Streifen sind 0,3–1,3 mm dick. ${gGap != null ? '<a href="#" id="l-gauto">wieder automatisch</a>' : ''}</p>
         <label class="inline"><b>Spannung</b><select id="l-svolt">${sType.volts.map((v2) => `<option value="${v2}" ${v2 === sVolt ? 'selected' : ''}>${v2} V</option>`).join('')}</select></label>
         <label class="inline"><b>Einbau</b><select id="l-sin">${STRIP_MODES.map((m) => `<option value="${m.id}" ${m.id === sMode ? 'selected' : ''}>${m.name}</option>`).join('')}</select></label>
         <table class="stats"><tr><td>Breite</td><td>${sWidth} mm (Nut ${fmt(sWidth + 0.6, 1)} mm)</td></tr><tr><td>Anschluss</td><td>${esc(sType.pins)}</td></tr>
@@ -1021,6 +1042,8 @@ export function mountLamp(root: HTMLElement) {
     P.querySelectorAll<HTMLButtonElement>('[data-sdel]').forEach((b) => (b.onclick = () => { strips = strips.filter((l) => l.id !== +b.dataset.sdel!); result = null; showModel(); panel(); }));
     const ck = root.querySelector<HTMLButtonElement>('#l-check'); if (ck) ck.onclick = () => check();
     const st = root.querySelector<HTMLSelectElement>('#l-stype'); if (st) st.onchange = () => { sType = STRIP_TYPES.find((t) => t.id === st.value)!; sWidth = sType.width; if (!sType.volts.includes(sVolt)) sVolt = sType.volts[sType.volts.length > 1 ? 1 : 0]; panel(); };
+    for (const [id, set] of [['#l-gplay', (v: number) => (gGap = Math.max(2, v))], ['#l-gh', (v: number) => (gH = Math.max(0.5, v))], ['#l-glip', (v: number) => (gLip = Math.max(0, v))]] as [string, (v: number) => void][]) { const el = root.querySelector<HTMLInputElement>(id); if (el) el.onchange = () => { set(+el.value); result = null; panel(); }; }
+    const ga = root.querySelector<HTMLAnchorElement>('#l-gauto'); if (ga) ga.onclick = (e) => { e.preventDefault(); gGap = null; result = null; panel(); };
     const ssd = root.querySelector<HTMLSelectElement>('#l-sside'); if (ssd) ssd.onchange = () => { sSide = ssd.value as 'belly' | 'back'; };
     const swd = root.querySelector<HTMLSelectElement>('#l-swd'); if (swd) swd.onchange = () => { sWidth = +swd.value; for (const x of strips) x.wd = sWidth; result = null; ghosts(); panel(); };
     const sv = root.querySelector<HTMLSelectElement>('#l-svolt'); if (sv) sv.onchange = () => { sVolt = +sv.value as Volt; panel(); };
