@@ -8,6 +8,8 @@ import { download } from '../io/project3mf';
 import { mergeMeshes } from '../io/parse';
 import type { IndexedMesh } from '../mesh/types';
 import { SHAPES, shapeLocal, placeShape, modelOp, type ModelOp } from './cad';
+import { parseCommands, EXAMPLES, type Action } from './commands';
+import { runSolid, isSolid } from './run';
 import { triNeighbors, triNormals, grow, growRing, deleteTris, keepTris, fillSmart, openEdges } from './ops';
 
 const fmt = (n: number, d = 1) => n.toLocaleString('de-DE', { maximumFractionDigits: d, minimumFractionDigits: d });
@@ -24,7 +26,9 @@ export function mountEdit(root: HTMLElement) {
   let nb: Int32Array | null = null, nrm: Float32Array | null = null;
   let sel = new Uint8Array(0);
   const history: IndexedMesh[] = [];
-  let tool: 'select' | 'split' | 'cad' = 'select';
+  let tool: 'select' | 'split' | 'cad' | 'cmd' = 'select';
+  let cmdText = '';
+  let cmdLog: string[] = [];
   const cad = { shape: 'cyl', vals: {} as Record<string, Record<string, number>>, text: 'Koschi', op: 'sub' as 'add' | 'sub' | 'inter', sink: 10, rot: 0, at: null as null | { pos: [number, number, number]; n: [number, number, number] }, dir: 0 };
   const mo = { move: [0, 0, 0], rot: [0, 0, 0], scale: [100, 100, 100], wall: 2, drain: 4 };
   let mode: SelMode = 'angle', deg = 12, radius = 5, op: 'add' | 'sub' | 'new' = 'add';
@@ -35,7 +39,7 @@ export function mountEdit(root: HTMLElement) {
 
   root.innerHTML = `
     <div class="toolbar">
-      <div class="seg tabs" style="margin-top:0"><button data-tool="select">Flächen auswählen</button><button data-tool="split">Teilen an Ebene</button><button data-tool="cad">Formen &amp; Werkzeuge</button></div>
+      <div class="seg tabs" style="margin-top:0"><button data-tool="select">Flächen auswählen</button><button data-tool="split">Teilen an Ebene</button><button data-tool="cad">Formen &amp; Werkzeuge</button><button data-tool="cmd">Text-Befehle</button></div>
       <span class="spacer"></span>
       <button id="e-undo" class="btn" disabled>↶ Rückgängig</button>
       <button id="e-apply" class="btn" disabled>Für alle Module übernehmen</button>
@@ -150,8 +154,9 @@ export function mountEdit(root: HTMLElement) {
     } catch (e) { say((e as Error).message, 'error'); }
     gc.end();
   }
-  async function withModel(label: string, f: (w: Awaited<ReturnType<typeof manifold>>, M: import('manifold-3d').Manifold) => Promise<import('manifold-3d').Manifold> | import('manifold-3d').Manifold, done: string) {
-    if (!mesh) return;
+  async function withModel(label: string, f: (w: Awaited<ReturnType<typeof manifold>>, M: import('manifold-3d').Manifold) => Promise<import('manifold-3d').Manifold> | import('manifold-3d').Manifold, done: string): Promise<boolean> {
+    if (!mesh) return false;
+    let ok = false;
     await busy(label);
     const w = await manifold();
     const gc = gcScope(w);
@@ -167,8 +172,53 @@ export function mountEdit(root: HTMLElement) {
       setMesh(out, true);
       say(done);
       if (tool === 'cad') previewShape();
+      ok = true;
     } catch (e) { gc.end(); say((e as Error).message, 'error'); }
     await busy(null);
+    panel();
+    return ok;
+  }
+
+  // ---------- Text-Befehle ----------
+  function showMarker() {
+    viewer.clearOverlays();
+    if (!mesh || tool !== 'cmd' || !cad.at) return;
+    const { mn, mx } = bbox(mesh);
+    const r = Math.max(0.8, Math.max(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]) / 80);
+    const [x, y, z] = cad.at.pos, [a, b, c] = cad.at.n;
+    // kleiner Pfeil (Tetraeder) an der Klickstelle in Normalenrichtung
+    const pos = new Float32Array([x + a * r * 4, y + b * r * 4, z + c * r * 4, x + r, y, z, x - r / 2, y + r * 0.87, z, x - r / 2, y - r * 0.87, z]);
+    viewer.addOverlay([{ positions: pos, indices: new Uint32Array([0, 1, 2, 0, 2, 3, 0, 3, 1, 1, 3, 2]) }], 0xff4d4d, 0.9);
+  }
+  async function runCommands(list: Action[]) {
+    cmdLog = [];
+    for (const a of list) {
+      if (!mesh) break;
+      let ok = true;
+      if (isSolid(a)) {
+        const ctx = { mesh, click: cad.at, sel };
+        ok = await withModel(a.label + ' …', (w, M) => runSolid(w, M, a, ctx), a.label);
+      } else if (a.kind === 'split') {
+        const { mn, mx } = bbox(mesh);
+        cut.custom = null; cut.axis = a.axis; cut.keep = 'both';
+        cut.pos = a.pos ?? mn[a.axis] + ((a.pct ?? 50) / 100) * (mx[a.axis] - mn[a.axis]);
+        if (cut.pos <= mn[a.axis] || cut.pos >= mx[a.axis]) { say(`Teilen: ${fmt(cut.pos)} mm liegt außerhalb des Modells (${fmt(mn[a.axis])} … ${fmt(mx[a.axis])} mm).`, 'error'); ok = false; }
+        else { const before = mesh; await doSplit(); ok = mesh !== before; }
+      } else if (a.kind === 'delsel' || a.kind === 'fill') {
+        if (a.kind === 'delsel' && !selCount()) { say('Keine Fläche ausgewählt – erst auf das Modell klicken.', 'error'); ok = false; }
+        else {
+          const w = await manifold();
+          const base = a.kind === 'delsel' ? deleteTris(mesh, sel) : mesh;
+          if (a.kind === 'delsel' && !a.fill) setMesh(base, true);
+          else { const r = fillSmart(weld(base), w.triangulate as never); setMesh(r.mesh, true); }
+          say(a.label + '.');
+        }
+      } else if (a.kind === 'undo') { ok = undo(); if (!ok) say('Nichts zum Rückgängigmachen.', 'warn'); }
+      cmdLog.push(`${ok ? '✓' : '✗'} ${a.label}${ok ? '' : ` – ${msg}`}`);
+      if (!ok) { cmdLog.push('Abgebrochen – die folgenden Befehle wurden nicht ausgeführt.'); break; }
+    }
+    if (cmdLog.every((x) => x.startsWith('✓'))) say(`${list.length} Befehl${list.length > 1 ? 'e' : ''} ausgeführt.`);
+    if (tool === 'cmd') showMarker();
     panel();
   }
 
@@ -179,6 +229,14 @@ export function mountEdit(root: HTMLElement) {
       ensureTopo();
       cad.at = { pos, n: [nrm![t * 3], nrm![t * 3 + 1], nrm![t * 3 + 2]] };
       previewShape(); panel();
+      return;
+    }
+    if (tool === 'cmd') {
+      ensureTopo();
+      cad.at = { pos, n: [nrm![t * 3], nrm![t * 3 + 1], nrm![t * 3 + 2]] };
+      sel.fill(0);
+      for (const x of grow(mesh, nb!, nrm!, t, 'angle', deg, radius, pos)) sel[x] = 1;
+      viewer.paint(sel); showMarker(); panel();
       return;
     }
     if (tool === 'split') {
@@ -237,6 +295,27 @@ export function mountEdit(root: HTMLElement) {
       q<HTMLSelectElement>('#s-keep').onchange = (e) => (cut.keep = (e.target as HTMLSelectElement).value as typeof cut.keep);
       q<HTMLInputElement>('#s-flat').onchange = (e) => (cut.flat = (e.target as HTMLInputElement).checked);
       q('#s-go').onclick = () => doSplit();
+      return;
+    }
+    if (tool === 'cmd') {
+      const pr = cmdText.trim() ? parseCommands(cmdText) : { actions: [], errors: [] };
+      const at = cad.at;
+      P.innerHTML = `<h3>⌨️ Text-Befehle</h3>${info}
+        <p class="muted">Schreib, was passieren soll – eine Anweisung pro Zeile. Wird direkt hier im Browser ausgewertet, ohne Online-Dienst.</p>
+        <textarea id="t-in" rows="5" style="width:100%;font:inherit" placeholder="z. B. Bohrung 8 mm tief 10 hier">${esc(cmdText)}</textarea>
+        <div class="issue ${at ? 'ok' : 'warn'}">${at ? `„hier“ = ${at.pos.map((x) => fmt(x)).join(' / ')}, angeklickte Fläche ist markiert (${fmt(selCount(), 0)} Dreiecke).` : '👉 Für „hier“ und „Fläche … absenken“ erst auf das Modell klicken. „oben“, „vorne“, „links“ … oder „bei x 10 y 20 z 5“ geht ohne Klick.'}</div>
+        ${pr.actions.length ? `<h4>So verstanden</h4><ol class="muted" style="margin:0 0 8px 18px;padding:0">${pr.actions.map((a) => `<li>${esc(a.label)}</li>`).join('')}</ol>` : ''}
+        ${pr.errors.map((e) => `<div class="issue warn">${esc(e)}</div>`).join('')}
+        <div class="btnrow"><button class="btn primary" id="t-run" ${pr.actions.length ? '' : 'disabled'}>Ausführen (${pr.actions.length})</button><button class="btn" id="t-clear" ${cmdText ? '' : 'disabled'}>Leeren</button></div>
+        ${cmdLog.length ? `<h4>Ergebnis</h4><ul class="muted" style="margin:0 0 8px 18px;padding:0">${cmdLog.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+        <details><summary>Beispiele (anklicken zum Übernehmen)</summary><div class="chips">${EXAMPLES.map((x) => `<button class="chip" data-ex="${esc(x)}">${esc(x)}</button>`).join('')}</div></details>
+        <p class="muted">Verstanden werden u. a.: Bohrung, Senkung M3, Tasche, Zapfen, Quader, Kugel, Text gravieren/prägen, Magnet 6x2, Gewindeeinsatz M3, Mutter, Schraube, drehe/verschiebe/skaliere/spiegle, teile bei z 30 oder 50 %, Fläche absenken/anheben, Auswahl löschen und schließen, Löcher schließen, hohl, aufs Bett, rückgängig. Jeder Schritt kann einzeln rückgängig gemacht werden.</p>`;
+      const ta = q<HTMLTextAreaElement>('#t-in');
+      let tmr = 0;
+      ta.oninput = () => { cmdText = ta.value; clearTimeout(tmr); tmr = window.setTimeout(() => { const pos = ta.selectionStart; panel(); const t2 = q<HTMLTextAreaElement>('#t-in'); t2.focus(); t2.setSelectionRange(pos, pos); }, 400); };
+      P.querySelectorAll<HTMLButtonElement>('[data-ex]').forEach((b) => (b.onclick = () => { cmdText = (cmdText.trim() ? cmdText.trimEnd() + '\n' : '') + b.dataset.ex; panel(); }));
+      q('#t-clear').onclick = () => { cmdText = ''; cmdLog = []; panel(); };
+      q('#t-run').onclick = () => runCommands(pr.actions);
       return;
     }
     if (tool === 'cad') {
@@ -331,10 +410,11 @@ export function mountEdit(root: HTMLElement) {
   root.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => (b.onclick = () => {
     tool = b.dataset.tool as typeof tool;
     if (tool === 'split' && mesh && !cut.custom) { const { mn, mx } = bbox(mesh); cut.pos = +((mn[cut.axis] + mx[cut.axis]) / 2).toFixed(1); }
-    if (tool === 'split') showPlane(); else if (tool === 'cad') previewShape(); else viewer.clearOverlays();
+    if (tool === 'split') showPlane(); else if (tool === 'cad') previewShape(); else if (tool === 'cmd') showMarker(); else viewer.clearOverlays();
     msg = ''; panel();
   }));
-  q('#e-undo').onclick = () => { const m = history.pop(); if (m) { mesh = m; nb = null; nrm = null; sel = new Uint8Array(nTri()); parts = []; viewer.show(mesh, undefined, undefined, false); if (tool === 'split') showPlane(); say('Rückgängig gemacht.'); panel(); } };
+  function undo() { const m = history.pop(); if (!m) return false; mesh = m; nb = null; nrm = null; sel = new Uint8Array(nTri()); parts = []; viewer.show(mesh, undefined, undefined, false); if (tool === 'split') showPlane(); if (tool === 'cmd') showMarker(); say('Rückgängig gemacht.'); panel(); return true; }
+  q('#e-undo').onclick = () => undo();
   q('#e-apply').onclick = async () => {
     if (!mesh || !store.model) return;
     await busy('Prüfe Ergebnis …');
@@ -356,7 +436,7 @@ export function mountEdit(root: HTMLElement) {
       if (m && m.mesh !== lastModel && m.mesh !== source) {
         lastModel = m.mesh; source = m.mesh; name = m.name; history.length = 0; msg = '';
         setMesh(m.mesh, false, true);
-      } else if (mesh) { viewer.show(mesh, undefined, undefined, false); viewer.paint(sel); if (tool === 'split') showPlane(); if (tool === 'cad') previewShape(); panel(); }
+      } else if (mesh) { viewer.show(mesh, undefined, undefined, false); viewer.paint(sel); if (tool === 'split') showPlane(); if (tool === 'cad') previewShape(); if (tool === 'cmd') showMarker(); panel(); }
       else panel();
     },
   };
