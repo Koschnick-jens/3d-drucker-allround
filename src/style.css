@@ -96,3 +96,13 @@ details.hist summary { cursor: pointer; color: var(--muted); }
 .mymat label { display:block; margin-bottom:4px; }
 .mymat select { width:100%; }
 #my-mat-note { margin-top:4px; }
+.ctxmenu { position:absolute; z-index:30; display:flex; flex-direction:column; min-width:220px; padding:4px; background:var(--panel, #1b2230); border:1px solid var(--line); border-radius:8px; box-shadow:0 6px 20px rgba(0,0,0,.4); }
+.ctxmenu button { text-align:left; padding:7px 10px; background:none; border:0; color:inherit; border-radius:6px; cursor:pointer; font:inherit; }
+.ctxmenu button:hover { background:rgba(255,255,255,.08); }
+.lampedit { margin-top:6px; padding:8px; border:1px solid var(--acc); border-radius:8px; display:flex; flex-direction:column; gap:6px; }
+.lampedit .btnrow { flex-wrap:wrap; gap:4px; align-items:center; }
+.lampedit .btn { padding:3px 8px; }
+.lampedit table th { font-weight:600; text-align:left; font-size:11px; }
+.lampedit .dimgrid { display:grid; grid-template-columns:1fr 1fr; gap:4px 8px; }
+.lampedit .dimgrid label { display:flex; flex-direction:column; }
+.lampedit .dimgrid input { width:100% !important; box-sizing:border-box; }

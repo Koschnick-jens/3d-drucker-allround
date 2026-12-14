@@ -1,5 +1,5 @@
 import type { Manifold, ManifoldToplevel } from 'manifold-3d';
-import { CONNS, applyAll, placedBody, splitWithPins, basePlate, PLATE_DEFAULT, PLATE_JOINS, type ConnDef, type Placed, type SplitOpts, type PlateOpts } from './connectors';
+import { CONNS, applyAll, placedBody, splitWithPins, basePlate, PLATE_DEFAULT, PLATE_JOINS, joinText, type ConnDef, type Placed, type SplitOpts, type PlateOpts } from './connectors';
 import { manifold, toIndexed, gcScope } from '../wasm';
 import { mergeMeshes } from '../io/parse';
 import { Viewer } from '../viewer';
@@ -135,8 +135,8 @@ export function mountConnect(root: HTMLElement) {
     if (tab === 'plate') {
       const jn = plateO.join ?? 'snap';
       P.innerHTML = `<h3>🧱 Bodenplatte</h3><p class="muted">Höhlt den Fuß von unten aus (Platz für Kabel, Fassung, Schalter), setzt eine bündige Bodenplatte ein und schneidet die Aufnahmen für die Verbindung und einen Kabelausgang. Bereits eingesetzte Elemente (z. B. GU10-Fassung) werden übernommen.</p>
-        <label class="inline"><b>Verbindung</b><select id="pl-join">${PLATE_JOINS.map((j) => `<option value="${j.id}" ${j.id === jn ? 'selected' : ''}>${j.name}</option>`).join('')}</select></label>
-        <p class="muted">${PLATE_JOINS.find((j) => j.id === jn)!.tip}</p>
+        <label class="inline"><b>Verbindung</b><select id="pl-join">${PLATE_JOINS.map((j) => `<option value="${j.id}" ${j.id === jn ? 'selected' : ''}>${j.icon} ${j.name}</option>`).join('')}</select></label>
+        <p class="muted">${joinText(PLATE_JOINS.find((j) => j.id === jn)!)}</p>
         ${paramHtml([{ key: 't', label: 'Plattendicke', min: 2, max: 6, step: 0.5, unit: 'mm' }, { key: 'cavity', label: 'Hohlraum-Höhe', min: 8, max: 80, step: 1, unit: 'mm' }, { key: 'wall', label: 'Wandstärke am Fuß', min: 2.5, max: 10, step: 0.5, unit: 'mm' },
           ...(jn === 'lip' ? [] : [{ key: 'hooks', label: jn === 'snap' ? 'Anzahl Schnapphaken' : jn === 'screw' ? 'Anzahl Schrauben' : 'Anzahl Magnete', min: 0, max: 8, step: 1 }]), ...(jn === 'snap' ? [{ key: 'L', label: 'Hakenlänge', min: 6, max: 25, step: 1, unit: 'mm' }, { key: 'y', label: 'Hakentiefe', min: 0.4, max: 1.5, step: 0.1, unit: 'mm' }, { key: 'beta', label: 'Haltewinkel (90 = fest)', min: 35, max: 90, step: 5, unit: '°' }] : []),
           { key: 'cableD', label: 'Kabel-Ø', min: 3, max: 14, step: 0.5, unit: 'mm' }, { key: 'exit', label: 'Kabelausgang', min: 0, max: 3, step: 1, options: ['rechts', 'hinten', 'links', 'vorne'] }, { key: 'c', label: 'Spiel', min: 0.1, max: 0.6, step: 0.05, unit: 'mm' }], plateO as unknown as Record<string, number>, 's')}
@@ -144,7 +144,7 @@ export function mountConnect(root: HTMLElement) {
         ${jn !== 'snap' ? '' : (() => { const eps = (1.5 * 2 * plateO.y) / (plateO.L * plateO.L) * 100; return `<div class="issue ${eps > 2.5 ? 'error' : eps > 1.5 ? 'warn' : 'ok'}">Dehnung der Haken ca. ${fmt(eps, 1)} % – PLA verträgt etwa 1,5 %, PETG 2,5 %.</div>`; })()}
         <h4>Drucktipp</h4><p class="muted">Platte flach mit den Haken nach oben drucken, PETG ist für die Haken besser als PLA. Haltewinkel 60–70° = lässt sich mit etwas Kraft wieder abziehen, 90° = bleibt fest. Den Fuß ohne Stützen im Hohlraum drucken (Brücke über den Hohlraum) oder im Slicer nur „Stützen auf der Druckplatte“ zulassen.</p>`;
       P.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-s]').forEach((el) => (el.onchange = () => { (plateO as unknown as Record<string, number>)[el.dataset.s!] = +el.value; compute(); }));
-      q<HTMLSelectElement>('#pl-join').onchange = (e) => { plateO.join = (e.target as HTMLSelectElement).value as typeof plateO.join; if (plateO.join === 'screw' || plateO.join === 'magnet') plateO.wall = Math.max(plateO.wall, 8); compute(); };
+      q<HTMLSelectElement>('#pl-join').onchange = (e) => { plateO.join = (e.target as HTMLSelectElement).value as typeof plateO.join; plateO.wall = Math.max(plateO.wall, PLATE_JOINS.find((j) => j.id === plateO.join)!.minWall); compute(); };
       return;
     }
     const groups = [...new Set(CONNS.map((c) => c.group))];

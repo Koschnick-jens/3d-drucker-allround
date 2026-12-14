@@ -272,14 +272,33 @@ export function splitWithPins(w: ManifoldToplevel, model: Manifold, o: SplitOpts
 }
 
 // ---------- Bodenplatte mit Schnapphaken und Kabelkanal ----------
-export type PlateJoin = 'snap' | 'screw' | 'magnet' | 'lip';
+export type PlateJoin = 'snap' | 'dsnap' | 'bead' | 'bayonet' | 'ball' | 'lip' | 'slide' | 'pin' | 'magnet' | 'screw';
 export interface PlateOpts { t: number; cavity: number; wall: number; hooks: number; L: number; y: number; beta: number; cableD: number; exit: number; c: number; join?: PlateJoin }
-export const PLATE_JOINS: { id: PlateJoin; name: string; tip: string }[] = [
-  { id: 'snap', name: 'Schnapphaken', tip: 'Haken rasten in Nuten im Fuß ein – ohne Werkzeug, mit Schraubendreher wieder lösbar.' },
-  { id: 'screw', name: 'Schrauben M3 + Gewindeeinsätze', tip: 'Einschmelzmuttern M3 (Ø 4,2 × 5,7 mm) in den Fuß, Senkkopfschrauben M3 × 8 durch die Platte. Wand ≥ 8 mm.' },
-  { id: 'magnet', name: 'Magnete 6 × 2 mm', tip: 'Je ein Magnet in Fuß und Platte einkleben (Polung beachten!). Schnell abnehmbar. Wand ≥ 8 mm.' },
-  { id: 'lip', name: 'Steckrand (Klemmsitz)', tip: 'Ein umlaufender Rand an der Platte steckt stramm im Hohlraum. Einfach, hält durch Reibung.' },
+export interface JoinInfo { id: PlateJoin; name: string; icon: string; tip: string; hold: string; open: string; print: string; minWall: number; round?: boolean }
+/** 10 Verbindungsarten Figur ↔ Bodenplatte mit ihren Besonderheiten. */
+export const PLATE_JOINS: JoinInfo[] = [
+  { id: 'snap', name: 'Schnapphaken', icon: '🪝', minWall: 3, tip: 'Biegebalken an der Platte rasten in Nuten im Fuß ein – ohne Werkzeug.',
+    hold: 'mittel–hoch, je nach Haltewinkel', open: 'mit flachem Schraubendreher in der Nut', print: 'Haken stehen senkrecht auf der Platte – PETG/PA biegen sich am besten, PLA nur mit kurzem Hub.' },
+  { id: 'dsnap', name: 'Doppel-Schnapphaken', icon: '🪝', minWall: 3, tip: 'Je Stelle zwei schmale Haken nebeneinander – doppelt so viel Haltekraft, kippt nicht.',
+    hold: 'hoch', open: 'mühsam, eher dauerhaft', print: 'Wie Schnapphaken; die schmalen Balken brauchen ≥ 3 Wände bzw. 100 % Füllung.' },
+  { id: 'bead', name: 'Ringschnapp (Wulst)', icon: '⭕', minWall: 3, tip: 'Umlaufender Rand mit Wulst, der in eine Rille im Fuß springt – wie ein Dosendeckel.',
+    hold: 'mittel, rundum gleichmäßig, staubdicht', open: 'mit Fingernagel/Spachtel abhebeln', print: 'Am besten bei runden Füßen. PETG federt gut; PLA ist spröde – Wulst ggf. auf 0,3 mm verkleinern (Spiel erhöhen).' },
+  { id: 'bayonet', name: 'Bajonett (Dreh-Verschluss)', icon: '🔄', minWall: 4, round: true, tip: 'Nocken am Platten-Rand fahren in L-Schlitze im Fuß: einstecken, ~15° drehen, fest.',
+    hold: 'hoch, löst sich nicht von allein', open: 'zurückdrehen und abziehen – beliebig oft', print: 'Nur sinnvoll bei rundem Fuß. Die Schlitze im Fuß sind von unten offen und drucken ohne Stützen.' },
+  { id: 'ball', name: 'Rastnoppen (Kugelraster)', icon: '⚪', minWall: 3, tip: 'Kleine Halbkugeln am Platten-Rand klicken in Mulden im Fuß.',
+    hold: 'leicht–mittel, spürbarer Klick', open: 'einfach abziehen', print: 'Sehr tolerant gegen Maßfehler, gut für PLA. Rand federt nach innen.' },
+  { id: 'lip', name: 'Steckrand (Klemmsitz)', icon: '▭', minWall: 3, tip: 'Ein umlaufender Rand an der Platte steckt stramm im Hohlraum. Einfach, hält durch Reibung.',
+    hold: 'leicht–mittel (Reibung)', open: 'einfach abziehen', print: 'Spiel genau einstellen (Toleranztest). Kann mit einem Tropfen Kleber dauerhaft werden.' },
+  { id: 'slide', name: 'Schiebeboden (Nut)', icon: '↔️', minWall: 4, tip: 'Die Platte wird seitlich in eine Nut im Fuß eingeschoben – wie ein Batteriefach-Deckel.',
+    hold: 'hoch nach unten, seitlich nur Reibung', open: 'herausschieben, ohne Werkzeug', print: 'Die Nut ist eine kurze Brücke im Fuß – druckt ohne Stützen. Öffnung liegt auf der Kabelausgangs-Seite.' },
+  { id: 'pin', name: 'Spreizzapfen (Push-Pin)', icon: '📌', minWall: 7, tip: 'Geschlitzte Zapfen mit Kegelkopf an der Platte spreizen sich in Bohrungen im Fuß.',
+    hold: 'hoch, fast dauerhaft', open: 'schwer – Zapfen zusammendrücken', print: 'Zapfen stehen senkrecht – PETG/PA verwenden, PLA bricht leicht. Wand ≥ 7 mm.' },
+  { id: 'magnet', name: 'Magnete 6 × 2 mm', icon: '🧲', minWall: 8, tip: 'Je ein Magnet in Fuß und Platte einkleben (Polung beachten!). Schnell abnehmbar.',
+    hold: 'leicht–mittel (je Paar ~ 0,5 kg)', open: 'einfach abziehen, unbegrenzt oft', print: 'Taschen 6,2 × 2,3 mm. Magnete mit Sekundenkleber oder per Druckpause einschließen. Wand ≥ 8 mm.' },
+  { id: 'screw', name: 'Schrauben M3 + Gewindeeinsätze', icon: '🔩', minWall: 8, tip: 'Einschmelzmuttern M3 (Ø 4,2 × 5,7 mm) in den Fuß, Senkkopfschrauben M3 × 8 durch die Platte.',
+    hold: 'sehr hoch', open: 'mit Schraubendreher, beliebig oft', print: 'Einsätze mit dem Lötkolben (~ 220 °C bei PETG) einschmelzen. Pflicht bei 230 V: nur mit Werkzeug zu öffnen.' },
 ];
+export const joinText = (j: JoinInfo) => `${j.tip} Halt: ${j.hold}. Öffnen: ${j.open}. Druck: ${j.print}`;
 export interface PlateResult { model: Manifold; plate: Manifold; hooks: number; warn: string | null }
 export const PLATE_DEFAULT: PlateOpts = { t: 3, cavity: 25, wall: 4, hooks: 4, L: 12, y: 0.7, beta: 70, cableD: 7, exit: 1, c: 0.3, join: 'snap' };
 
@@ -331,37 +350,88 @@ export function basePlate(w: ManifoldToplevel, M: Manifold, o: PlateOpts): Plate
   const groove = w.Manifold.cube([o.y + o.c + 0.8, b + 2 * o.c + 1, L - hs + o.c + 1]).translate([tb / 2 - 0.5, -(b + 2 * o.c + 1) / 2, hs - o.c - 0.3]);
   const hooks: Manifold[] = [], grooves: Manifold[] = [];
   const join = o.join ?? 'snap';
+  const info = PLATE_JOINS.find((j) => j.id === join)!;
   const n = Math.max(0, Math.round(o.hooks));
-  if (join !== 'snap' && join !== 'lip' && o.wall < 8) warn = (warn ? warn + ' ' : '') + `Für ${join === 'screw' ? 'Gewindeeinsätze' : 'Magnete'} ist die Wand (${o.wall} mm) knapp – 8 mm oder mehr einstellen.`;
-  if (join === 'lip') {
-    // umlaufender Klemmrand, 1,6 mm stark, 4 mm hoch, sitzt mit wenig Spiel im Hohlraum
-    const outer = C.offset(-0.15, 'Round'), inner = C.offset(-1.75, 'Round');
-    if (!inner.isEmpty()) plate = plate.add(outer.subtract(inner).extrude(Math.min(4, o.cavity - 1)).translate([0, 0, z0 + o.t - 0.01]));
-  }
-  for (let k = 0; k < n && join !== 'lip'; k++) {
-    const s = (per * (k + 0.5)) / n;
-    const g = seg.find((x) => s >= x.s0 && s < x.s0 + x.len) ?? seg[seg.length - 1];
-    const q = [g.a[0] + g.d[0] * (s - g.s0), g.a[1] + g.d[1] * (s - g.s0)];
+  if (o.wall < info.minWall) warn = (warn ? warn + ' ' : '') + `Für „${info.name}“ ist die Wand (${o.wall} mm) knapp – ${info.minWall} mm oder mehr einstellen.`;
+  const at = (k: number) => {
+    const s0 = (per * (k + 0.5)) / n;
+    const g = seg.find((x) => s0 >= x.s0 && s0 < x.s0 + x.len) ?? seg[seg.length - 1];
+    const q = [g.a[0] + g.d[0] * (s0 - g.s0), g.a[1] + g.d[1] * (s0 - g.s0)];
     const nx = g.d[1], ny = -g.d[0]; // außen bei Umlauf gegen den Uhrzeigersinn
-    const cx = q[0] - nx * (tb / 2 + o.c), cy = q[1] - ny * (tb / 2 + o.c);
-    const mk = (zb: number): Mat4 => [nx, ny, 0, 0, -ny, nx, 0, 0, 0, 0, 1, 0, cx, cy, zb, 1];
-    if (join === 'snap') {
-      hooks.push(hook.transform(mk(z0 + o.t)));
-      grooves.push(groove.transform(mk(z0 + o.t)));
+    /** Rahmen: x = nach außen, y = entlang des Rands, Ursprung am Hohlraum-Rand */
+    const F = (zb: number, dx = 0): Mat4 => [nx, ny, 0, 0, -ny, nx, 0, 0, 0, 0, 1, 0, q[0] + nx * dx, q[1] + ny * dx, zb, 1];
+    return { q, nx, ny, F };
+  };
+  const zt = z0 + o.t; // Oberkante Platte = Unterkante Hohlraum
+  const ringH = Math.min(join === 'bayonet' ? 6 : join === 'bead' ? 5 : 4, o.cavity - 1);
+  const ring = (inset: number) => { const outer = C.offset(-o.c / 2, 'Round'), inner = C.offset(-inset, 'Round'); return inner.isEmpty() ? null : outer.subtract(inner).extrude(ringH).translate([0, 0, zt - 0.01]); };
+  if (join === 'lip' || join === 'bead' || join === 'bayonet' || join === 'ball') {
+    const r = ring(join === 'lip' ? 1.75 : 1.8);
+    if (r) plate = plate.add(r);
+    if (join === 'bead') {
+      // Wulst oben am Rand, Rille im Fuß
+      const zb = zt + ringH - 1.6;
+      plate = plate.add(C.offset(0.35, 'Round').subtract(C.offset(-1, 'Round')).extrude(1).translate([0, 0, zb]));
+      cuts.push(C.offset(0.75, 'Round').extrude(1.6).translate([0, 0, zb - 0.3]));
+    }
+  }
+  for (let k = 0; k < n && join !== 'lip' && join !== 'bead' && join !== 'slide'; k++) {
+    const { q, nx, ny, F } = at(k);
+    if (join === 'snap' || join === 'dsnap') {
+      const cx = -(tb / 2 + o.c);
+      if (join === 'snap') { hooks.push(hook.transform(F(zt, cx))); grooves.push(groove.transform(F(zt, cx))); }
+      else {
+        const hk = hookProfile(w, L, tb, o.y, o.beta, b * 0.55), gr = w.Manifold.cube([o.y + o.c + 0.8, b * 0.55 + 2 * o.c + 1, L - hs + o.c + 1]).translate([tb / 2 - 0.5, -(b * 0.55 + 2 * o.c + 1) / 2, hs - o.c - 0.3]);
+        for (const dy of [-b * 0.4, b * 0.4]) { hooks.push(hk.translate([0, dy, 0]).transform(F(zt, cx))); grooves.push(gr.translate([0, dy, 0]).transform(F(zt, cx))); }
+      }
       continue;
     }
-    // Schraube/Magnet in der Mitte des Fußrings (zwischen Hohlraum und Außenkante der Platte)
+    if (join === 'bayonet') {
+      // Nocken außen am Rand, L-Schlitz im Fuß (senkrecht von unten, dann entlang des Rands)
+      hooks.push(w.Manifold.cube([1.6, 3, 2]).translate([-o.c / 2 - 0.1, -1.5, ringH - 3]).transform(F(zt)));
+      const sw = 3 + 2 * o.c + 0.4, sd = 1.6 + o.c + 0.4;
+      grooves.push(w.Manifold.cube([sd + 0.5, sw, o.t + ringH]).translate([-0.5, -sw / 2, -0.5]).transform(F(z0)));
+      grooves.push(w.Manifold.cube([sd + 0.5, 9 + sw / 2, 2 + 2 * o.c + 0.4]).translate([-0.5, -sw / 2, o.t + ringH - 3 - o.c - 0.2]).transform(F(z0)));
+      continue;
+    }
+    if (join === 'ball') {
+      hooks.push(w.Manifold.sphere(1, 24).transform(F(zt + ringH * 0.55, -o.c / 2 - 0.1)));
+      grooves.push(w.Manifold.sphere(1.2 + o.c / 2, 24).transform(F(zt + ringH * 0.55, 0)));
+      continue;
+    }
+    // Zapfen/Schraube/Magnet in der Mitte des Fußrings (zwischen Hohlraum und Außenkante der Platte)
     const px = q[0] + nx * o.wall / 2, py = q[1] + ny * o.wall / 2;
+    if (join === 'pin') {
+      const r = 2, hp = 7;
+      let pin = w.Manifold.union([cyl(w, hp - 1.5, r, r, 32), cyl(w, 1, r + 0.4, r + 0.4, 32).translate([0, 0, hp - 1.5]), cyl(w, 0.5, r + 0.4, r - 0.2, 32).translate([0, 0, hp - 0.5])]);
+      pin = pin.subtract(w.Manifold.cube([0.9, 2 * r + 2, hp - 1.5], true).translate([0, 0, hp - (hp - 1.5) / 2 + 0.01]));
+      hooks.push(pin.rotate([0, 0, Math.atan2(ny, nx) * 180 / Math.PI]).translate([px, py, zt - 0.01]));
+      grooves.push(cyl(w, hp + 1, r + o.c / 2, r + o.c / 2, 32).translate([px, py, zt - 0.5]), cyl(w, 2.6, r + 0.4 + o.c, r + 0.4 + o.c, 32).translate([px, py, zt + hp - 2.1]));
+      continue;
+    }
     if (join === 'screw') {
-      grooves.push(cyl(w, 6.7 + 0.5, 2.1, 2.1, 32).translate([px, py, z0 + o.t - 0.5])); // Einsatz-Tasche im Fuß
+      grooves.push(cyl(w, 6.7 + 0.5, 2.1, 2.1, 32).translate([px, py, zt - 0.5])); // Einsatz-Tasche im Fuß
       hooks.push(w.Manifold.union([cyl(w, o.t + 2, 1.7, 1.7, 32).translate([px, py, z0 - 1]), cyl(w, 1.8, 3.2, 1.7, 32).translate([px, py, z0 - 0.01])]));
     } else {
-      grooves.push(cyl(w, 2.3 + 0.5, 3.1, 3.1, 32).translate([px, py, z0 + o.t - 0.5]));
-      hooks.push(cyl(w, 2.3, 3.1, 3.1, 32).translate([px, py, z0 + o.t - 2.3 + 0.01]));
+      grooves.push(cyl(w, 2.3 + 0.5, 3.1, 3.1, 32).translate([px, py, zt - 0.5]));
+      hooks.push(cyl(w, 2.3, 3.1, 3.1, 32).translate([px, py, zt - 2.3 + 0.01]));
     }
   }
+  if (join === 'slide') {
+    // Platte liegt 1,2 mm über der Unterkante in einer Nut, die zur Kabelausgangs-Seite offen ist
+    const ledge = 1.2, Pn = C.offset(Math.min(o.wall * 0.55, o.wall - 1.2), 'Round');
+    const ang = ([0, 90, 180, 270][o.exit] ?? 90) * Math.PI / 180, far = Math.max(bb.max[0] - bb.min[0], bb.max[1] - bb.min[1]) * 2;
+    const sweep = Pn.add(Pn.translate([Math.cos(ang) * far, Math.sin(ang) * far])).hull();
+    cuts.length = 0;
+    cuts.push(C.extrude(o.t + ledge + o.cavity + 0.5).translate([0, 0, z0 - 0.5]), sweep.extrude(o.t + 2 * o.c).translate([0, 0, z0 + ledge - o.c]));
+    plate = Pn.offset(-o.c, 'Round').extrude(o.t).translate([0, 0, z0 + ledge]);
+    // Griffmulde
+    const cb0 = C.bounds(), gx = (cb0.min[0] + cb0.max[0]) / 2, gy = (cb0.min[1] + cb0.max[1]) / 2;
+    plate = plate.subtract(cyl(w, 1.2, 4, 4, 32).translate([gx, gy, z0 + ledge - 0.01]));
+  }
   if (join === 'screw' || join === 'magnet') { if (hooks.length) plate = plate.subtract(w.Manifold.union(hooks)); cuts.push(...grooves); hooks.length = 0; grooves.length = 0; }
-  if (hooks.length) { plate = w.Manifold.union([plate, ...hooks]); cuts.push(...grooves); }
+  if (hooks.length) { plate = w.Manifold.union([plate, ...hooks]); }
+  cuts.push(...grooves);
   // Kabelausgang: Schlitz vom Hohlraum nach außen (0 = rechts, 1 = hinten, 2 = links, 3 = vorne)
   const cb = C.bounds(), mx = (cb.min[0] + cb.max[0]) / 2, my = (cb.min[1] + cb.max[1]) / 2;
   const far = Math.max(bb.max[0] - bb.min[0], bb.max[1] - bb.min[1]) * 2;
@@ -372,5 +442,5 @@ export function basePlate(w: ManifoldToplevel, M: Manifold, o: PlateOpts): Plate
   // Platte daneben legen
   const pb = plate.boundingBox();
   const placedPlate = plate.translate([bb.max[0] + 10 - pb.min[0], 0, 0]);
-  return { model, plate: placedPlate, hooks: join === 'snap' ? hooks.length : join === 'lip' ? 0 : n, warn };
+  return { model, plate: placedPlate, hooks: join === 'lip' || join === 'bead' || join === 'slide' ? 0 : join === 'dsnap' ? 2 * n : n, warn };
 }

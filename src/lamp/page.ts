@@ -1,6 +1,6 @@
 import type { Manifold, ManifoldToplevel } from 'manifold-3d';
-import { LIGHTS, SWITCHES, VENTS, SAFETY, controlPlan, partTemp, type LightDef, type Bulb, type SwitchDef, type Volt } from './data';
-import { frame, basePlate, PLATE_DEFAULT, PLATE_JOINS, type PlateOpts, type PlateJoin } from '../connect/connectors';
+import { LIGHTS, SWITCHES, VENTS, SAFETY, STRIP_TYPES, controlPlan, partTemp, type LightDef, type Bulb, type SwitchDef, type Volt, type StripType } from './data';
+import { frame, basePlate, PLATE_DEFAULT, PLATE_JOINS, joinText, type PlateOpts, type PlateJoin } from '../connect/connectors';
 import { modelOp } from '../edit/cad';
 import { manifold, toIndexed, gcScope } from '../wasm';
 import { mergeMeshes } from '../io/parse';
@@ -17,8 +17,8 @@ type Mat4 = Parameters<Manifold['transform']>[0];
 const fmt = (n: number, d = 0) => n.toLocaleString('de-DE', { maximumFractionDigits: d, minimumFractionDigits: d });
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-interface Light { id: number; def: LightDef; bulb: Bulb; pos: V3; n: V3; sink: number; cut: boolean; cable: boolean; check?: string[]; level?: 'ok' | 'warn' | 'error'; gap?: number }
-interface Strip { id: number; def: LightDef; a: V3; b: V3; n: V3 }
+interface Light { id: number; def: LightDef; bulb: Bulb; pos: V3; n: V3; sink: number; cut: boolean; cable: boolean; check?: string[]; level?: 'ok' | 'warn' | 'error'; gap?: number; dims: { sockD: number; sockH: number; bulbD: number; bulbL: number; colD: number; colH: number }; meas?: { h: number; free: number; per: number; need: number; mat: boolean }[] }
+interface Strip { id: number; def: LightDef; a: V3; b: V3; n: V3; type: StripType; volt: Volt; inner: boolean }
 
 /** Modul „Lampenbau“: aus einer Figur eine Lampe machen. */
 export function mountLamp(root: HTMLElement) {
@@ -32,10 +32,20 @@ export function mountLamp(root: HTMLElement) {
   let esp = false, vent: 0 | 1 | 2 = 1, hollow = false, plateOn = true;
   const plate: PlateOpts = { ...PLATE_DEFAULT, cavity: 25, wall: 4, join: 'snap' };
   let nextId = 1;
-  let result: { model: IndexedMesh; plate: IndexedMesh | null } | null = null;
+  let result: { model: IndexedMesh; plate: IndexedMesh | null; extra?: IndexedMesh[] } | null = null;
   let msg = '', msgLevel: 'ok' | 'warn' | 'error' = 'ok';
   let srcMesh: IndexedMesh | null = null;
   let scaleHint = '';
+  let sel: number | null = null;
+  let gmode: 'translate' | 'rotate' = 'translate';
+  let step = 1;
+  let upright = true;
+  /** Drehung (3×3, zeilenweise) für „diese Fläche als Boden“ */
+  let orient: number[] | null = null;
+  let work: IndexedMesh | null = null;
+  let workFor: IndexedMesh | null = null;
+  let measLines: Float32Array | null = null;
+  let sType: StripType = STRIP_TYPES[0], sVolt: Volt = 12, sInner = false;
 
   root.innerHTML = `
     <div class="toolbar">
@@ -46,6 +56,7 @@ export function mountLamp(root: HTMLElement) {
     </div>
     <div class="work">
       <div id="l-viewer" class="viewer"><div id="l-busy" class="busy" hidden><div class="spinner"></div><span id="l-busy-msg">Berechne …</span></div>
+        <div id="l-ctx" class="ctxmenu" hidden></div>
         <div class="legend"><i style="background:#9aa3b2"></i> Fassung/Modul (nicht gedruckt) <i style="background:#ffd84d"></i> Leuchtmittel <i style="background:#ff9f43"></i> LED-Streifen <i style="background:#3d9bff"></i> Schalter</div></div>
       <div id="l-panel" class="panel"></div>
     </div>`;
@@ -55,25 +66,43 @@ export function mountLamp(root: HTMLElement) {
   const say = (t: string, l: typeof msgLevel = 'ok') => { msg = t; msgLevel = l; };
 
   const voltOf = (): Volt | null => {
-    const v = [...lights.map((l) => l.def.volt), ...strips.map((s) => s.def.volt)];
+    const v = [...lights.map((l) => lvolt(l)), ...strips.map((s) => s.volt)];
     return v.length ? (Math.max(...v) as Volt) : null;
   };
   const stripLen = (s: Strip) => Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1], s.b[2] - s.a[2]);
-  const totalWatt = () => lights.reduce((s, l) => s + l.bulb.watt, 0) + strips.reduce((s, x) => s + (x.def.strip!.wPerM * stripLen(x)) / 1000, 0);
-  const ledCount = () => lights.reduce((s, l) => s + (l.def.id === 'ring' ? +(l.bulb.id.slice(1)) : 0), 0) + strips.filter((s) => s.def.id === 'strip5').reduce((s, x) => s + Math.round(stripLen(x) * 0.06), 0);
+  const totalWatt = () => lights.reduce((s, l) => s + lwatt(l), 0) + strips.reduce((s, x) => s + sWatt(x), 0);
+  const ledCount = () => lights.reduce((s, l) => s + (l.def.id === 'ring' ? +(l.bulb.id.slice(1)) : l.def.column && lvolt(l) === 5 ? Math.round(colLen(l) * 0.06) : 0), 0) + strips.filter((s) => s.type.addr).reduce((s, x) => s + Math.round((stripLen(x) * x.type.ledsPerM) / 1000), 0);
+  const sWatt = (x: Strip) => ((x.type.wPerM[x.volt] ?? 10) * stripLen(x)) / 1000;
+  const channels = () => Math.max(1, ...strips.filter((s) => !s.type.addr).map((s) => s.type.channels));
 
   // ---------- Geometrie ----------
   /** Fassung, Leuchtmittel und Kabelkanal im lokalen System (Fläche = z 0, Licht zeigt nach +z). */
   function lightBodies(w: ManifoldToplevel, l: Light, c = 0.4) {
-    const d = l.def, z0 = -l.sink;
-    const sock = d.sockD > 0 ? w.Manifold.cylinder(d.sockH + 0.6, d.sockD / 2 + c, d.sockD / 2 + c, 72).translate([0, 0, z0]) : null;
-    const top = z0 + d.sockH;
+    const D = l.dims, z0 = -l.sink;
+    if (l.def.column) {
+      // Lichtsäule: Platz = Säule + Streifen (3 mm) ringsum
+      const r = D.colD / 2 + 3 + c;
+      return { sock: null, bulb: w.Manifold.cylinder(D.colH, r, r, 72).translate([0, 0, z0]), top: z0 };
+    }
+    const sock = D.sockD > 0 ? w.Manifold.cylinder(D.sockH + 0.6, D.sockD / 2 + c, D.sockD / 2 + c, 72).translate([0, 0, z0]) : null;
+    const top = z0 + D.sockH;
     const round = /kugel|globe|g45|g95|tropfen|p45|a60|st64/i.test(l.bulb.name);
-    let bulb = w.Manifold.cylinder(Math.max(0.5, l.bulb.l), l.bulb.d / 2 + c, l.bulb.d / 2 + c, 72).translate([0, 0, top]);
-    if (round && l.bulb.l > l.bulb.d * 0.8) bulb = w.Manifold.cylinder(l.bulb.l - l.bulb.d / 2, l.bulb.d * 0.28 + c, l.bulb.d * 0.28 + c, 48).translate([0, 0, top]).add(w.Manifold.sphere(l.bulb.d / 2 + c, 72).translate([0, 0, top + l.bulb.l - l.bulb.d / 2]));
+    let bulb = w.Manifold.cylinder(Math.max(0.5, D.bulbL), D.bulbD / 2 + c, D.bulbD / 2 + c, 72).translate([0, 0, top]);
+    if (round && D.bulbL > D.bulbD * 0.8) bulb = w.Manifold.cylinder(D.bulbL - D.bulbD / 2, D.bulbD * 0.28 + c, D.bulbD * 0.28 + c, 48).translate([0, 0, top]).add(w.Manifold.sphere(D.bulbD / 2 + c, 72).translate([0, 0, top + D.bulbL - D.bulbD / 2]));
     return { sock, bulb, top };
   }
   const place = (m: Manifold, l: { pos: V3; n: V3 }) => m.transform(frame(l.pos, l.n) as Mat4);
+  /** Druckbare Lichtsäule: Rohr mit Fuß-Flansch, innen hohl für die Kabel. */
+  function columnPart(w: ManifoldToplevel, l: Light) {
+    const D = l.dims, r = D.colD / 2;
+    const tube = w.Manifold.cylinder(D.colH, r, r, 64).subtract(w.Manifold.cylinder(D.colH + 2, Math.max(1.5, r - 2), Math.max(1.5, r - 2), 48).translate([0, 0, -1]));
+    const flange = w.Manifold.cylinder(2, r + 4, r + 4, 64).subtract(w.Manifold.cylinder(4, Math.max(1.5, r - 2), Math.max(1.5, r - 2), 48).translate([0, 0, -1]));
+    return tube.add(flange).add(w.Manifold.cube([3, 1.2, D.colH], false).translate([r - 0.6, -0.6, 0])); // Leiste als Startkante für den Streifen
+  }
+  const colLen = (l: Light) => { const turns = l.dims.colH / (l.bulb.d + 2); return turns * Math.PI * (l.dims.colD + 1); };
+  const colWatt = (l: Light) => (colLen(l) * ({ 5: 18, 12: 9.6, 24: 10 } as Record<number, number>)[l.bulb.volt ?? 12]) / 1000;
+  const lvolt = (l: Light) => l.bulb.volt ?? l.def.volt;
+  const lwatt = (l: Light) => (l.def.column ? colWatt(l) : l.bulb.watt);
   function cableLen(M: Manifold, l: Light) {
     const zmin = M.boundingBox().min[2];
     return l.n[2] > 0.7 ? Math.max(5, l.pos[2] - l.sink - zmin + 1) : 40;
@@ -87,7 +116,12 @@ export function mountLamp(root: HTMLElement) {
     const xl = Math.hypot(x[0], x[1], x[2]) || 1; x = x.map((v) => v / xl);
     const y = [n[1] * x[2] - n[2] * x[1], n[2] * x[0] - n[0] * x[2], n[0] * x[1] - n[1] * x[0]];
     const T = [x[0], x[1], x[2], 0, y[0], y[1], y[2], 0, n[0], n[1], n[2], 0, s.a[0], s.a[1], s.a[2], 1] as Mat4;
-    return w.Manifold.cube([len + wd, wd, depth + 1]).translate([-wd / 2, -wd / 2, -depth]).transform(T);
+    if (!s.inner) return w.Manifold.cube([len + wd, wd, depth + 1]).translate([-wd / 2, -wd / 2, -depth]).transform(T);
+    // geschlossener Kanal 1,2 mm unter der Oberfläche (3 mm hoch) + Einführ-Öffnung am Anfang
+    const skin = 1.2, hc = 3;
+    const ch = w.Manifold.cube([len + wd, wd, hc]).translate([-wd / 2, -wd / 2, -skin - hc]);
+    const slot = w.Manifold.cube([6, wd, skin + hc + 1]).translate([-wd / 2, -wd / 2, -skin - hc]);
+    return ch.add(slot).transform(T);
   }
   function switchBody(w: ManifoldToplevel) {
     if (!swAt || sw.shape === 'none' || sw.depth <= 0 || sw.id === 'touch') return null;
@@ -95,8 +129,25 @@ export function mountLamp(root: HTMLElement) {
     return place(body.translate([0, 0, -sw.depth]), swAt);
   }
 
+  /** Modell in Lampen-Lage (ggf. gedreht, damit die gewählte Fläche unten liegt). */
+  function getWork(): IndexedMesh {
+    const m = store.model!.mesh;
+    if (work && workFor === m) return work;
+    workFor = m;
+    if (!orient) { work = m; return work; }
+    const p = m.positions, R = orient, out = new Float32Array(p.length);
+    let zmin = Infinity;
+    for (let i = 0; i < p.length; i += 3) {
+      const x = p[i], y = p[i + 1], z = p[i + 2];
+      out[i] = R[0] * x + R[1] * y + R[2] * z; out[i + 1] = R[3] * x + R[4] * y + R[5] * z; out[i + 2] = R[6] * x + R[7] * y + R[8] * z;
+      zmin = Math.min(zmin, out[i + 2]);
+    }
+    for (let i = 2; i < out.length; i += 3) out[i] -= zmin;
+    work = { positions: out, indices: m.indices };
+    return work;
+  }
   async function base(w: ManifoldToplevel) {
-    const m = store.model!;
+    const m = { mesh: getWork() };
     const mm = new w.Mesh({ numProp: 3, vertProperties: m.mesh.positions, triVerts: m.mesh.indices });
     mm.merge();
     const M = new w.Manifold(mm);
@@ -112,8 +163,11 @@ export function mountLamp(root: HTMLElement) {
     const gc = gcScope(w);
     try {
       const socks: IndexedMesh[] = [], bulbs: IndexedMesh[] = [], st: IndexedMesh[] = [], sws: IndexedMesh[] = [];
-      for (const l of lights) { const b = lightBodies(w, l, 0); if (b.sock) socks.push(toIndexed(place(b.sock, l))); bulbs.push(toIndexed(place(b.bulb, l))); }
-      for (const s of strips) st.push(toIndexed(stripGroove(w, s, 0.2).translate([s.n[0] * 1.2, s.n[1] * 1.2, s.n[2] * 1.2])));
+      for (const l of lights) {
+        if (l.def.column) { socks.push(toIndexed(place(columnPart(w, l), l))); continue; }
+        const b = lightBodies(w, l, 0); if (b.sock) socks.push(toIndexed(place(b.sock, l))); bulbs.push(toIndexed(place(b.bulb, l)));
+      }
+      for (const s of strips) st.push(toIndexed(s.inner ? stripGroove(w, s) : stripGroove(w, s, 0.2).translate([s.n[0] * 1.2, s.n[1] * 1.2, s.n[2] * 1.2])));
       if (pendingA) st.push(toIndexed(w.Manifold.sphere(2, 16).translate(pendingA.pos)));
       const sb = switchBody(w) ?? (swAt && sw.id === 'touch' ? place(w.Manifold.cube([sw.a, sw.b, 2], true), swAt) : null);
       if (sb) sws.push(toIndexed(sb));
@@ -121,14 +175,88 @@ export function mountLamp(root: HTMLElement) {
       if (bulbs.length) viewer.addOverlay(bulbs, 0xffd84d, 0.55);
       if (st.length) viewer.addOverlay(st, 0xff9f43, 0.9);
       if (sws.length) viewer.addOverlay(sws, 0x3d9bff, 0.8);
+      if (measLines) viewer.addLines(measLines, 0x2fbf71);
     } catch (e) { say((e as Error).message, 'error'); }
     gc.end();
   }
   function showModel(recenter = false) {
     if (!store.model) return;
-    const m = result ? (result.plate ? mergeMeshes([result.model, result.plate]) : result.model) : store.model.mesh;
+    const m = result ? mergeMeshes([result.model, ...(result.plate ? [result.plate] : []), ...(result.extra ?? [])]) : getWork();
     viewer.show(m, undefined, undefined, recenter);
     ghosts();
+    syncGizmo();
+  }
+  function syncGizmo() {
+    const l = lights.find((x) => x.id === sel);
+    viewer.gizmo(l && !result ? { pos: l.pos, n: l.n } : null, gmode, (pos, n) => {
+      const x = lights.find((y) => y.id === sel); if (!x) return;
+      x.pos = pos; x.n = n; x.check = undefined; x.meas = undefined; measLines = null; result = null;
+      ghosts(); panel();
+    });
+  }
+  /** Lage eines Leuchtmittels ändern (Pfeile/Eingabe). */
+  function nudge(l: Light, d: V3, rotDeg?: [number, number]) {
+    if (rotDeg) {
+      const [ax, ay] = rotDeg.map((a) => (a * Math.PI) / 180);
+      let [x, y, z] = l.n;
+      if (ax) { const c = Math.cos(ax), s2 = Math.sin(ax); [y, z] = [y * c - z * s2, y * s2 + z * c]; }
+      if (ay) { const c = Math.cos(ay), s2 = Math.sin(ay); [x, z] = [x * c + z * s2, -x * s2 + z * c]; }
+      const n = Math.hypot(x, y, z) || 1; l.n = [x / n, y / n, z / n];
+    }
+    l.pos = [l.pos[0] + d[0], l.pos[1] + d[1], l.pos[2] + d[2]];
+    l.check = undefined; l.meas = undefined; measLines = null; result = null;
+    ghosts(); syncGizmo(); panel();
+  }
+
+  // ---------- Messen ----------
+  /** Schneidet die Figur quer zur Fassungsachse in mehreren Höhen: freier Ø und Umfang der Kontur um die Achse. */
+  async function measure(l: Light) {
+    await busy('Messe Platz an der Fassung …');
+    const w = await manifold();
+    const gc = gcScope(w);
+    try {
+      const M = gc.add(await base(w));
+      const F = frame(l.pos, l.n);
+      const R = [[F[0], F[4], F[8]], [F[1], F[5], F[9]], [F[2], F[6], F[10]]];
+      const t = [0, 1, 2].map((i) => -(R[0][i] * l.pos[0] + R[1][i] * l.pos[1] + R[2][i] * l.pos[2]));
+      const inv = [R[0][0], R[0][1], R[0][2], 0, R[1][0], R[1][1], R[1][2], 0, R[2][0], R[2][1], R[2][2], 0, t[0], t[1], t[2], 1] as Mat4;
+      const Mi = M.transform(inv);
+      const D = l.dims;
+      const lo = -l.sink, hi = l.def.column ? -l.sink + D.colH : -l.sink + D.sockH + D.bulbL;
+      const rows: NonNullable<Light['meas']> = [];
+      const segs: number[] = [];
+      const toW = (x: number, y: number, z: number) => [F[0] * x + F[4] * y + F[8] * z + F[12], F[1] * x + F[5] * y + F[9] * z + F[13], F[2] * x + F[6] * y + F[10] * z + F[14]];
+      const nH = 7;
+      for (let i = 0; i < nH; i++) {
+        const h = lo + 0.5 + ((hi - lo - 1) * i) / (nH - 1);
+        const need = l.def.column ? D.colD + 6 : h < -l.sink + D.sockH ? D.sockD : D.bulbD;
+        const polys = Mi.slice(h).toPolygons() as unknown as [number, number][][];
+        // Kontur, die die Achse umschließt (innerste), sonst nächste Kontur
+        let free = Infinity, per = 0, inside = false, par = false;
+        for (const poly of polys) {
+          let wn = false;
+          for (let a = 0, b = poly.length - 1; a < poly.length; b = a++) { const [xa, ya] = poly[a], [xb, yb] = poly[b]; if ((ya > 0) !== (yb > 0) && 0 < ((xb - xa) * (0 - ya)) / (yb - ya) + xa) wn = !wn; }
+          let dmin = Infinity, len = 0;
+          for (let a = 0; a < poly.length; a++) {
+            const [ax, ay] = poly[a], [bx, by] = poly[(a + 1) % poly.length];
+            const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy || 1, u = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L2));
+            dmin = Math.min(dmin, Math.hypot(ax + u * dx, ay + u * dy)); len += Math.sqrt(L2);
+          }
+          if (dmin < free) { free = dmin; }
+          if (wn) { inside = true; par = !par; per = Math.max(per, len); }
+          if (dmin < 60) for (let a = 0; a < poly.length; a++) { const [ax, ay] = poly[a], [bx, by] = poly[(a + 1) % poly.length]; segs.push(...toW(ax, ay, h), ...toW(bx, by, h)); }
+        }
+        // Fassungs-Ring zum Vergleich
+        for (let k = 0; k < 48; k++) { const a1 = (k / 48) * Math.PI * 2, a2 = ((k + 1) / 48) * Math.PI * 2; segs.push(...toW((need / 2) * Math.cos(a1), (need / 2) * Math.sin(a1), h), ...toW((need / 2) * Math.cos(a2), (need / 2) * Math.sin(a2), h)); }
+        rows.push({ h: h + l.sink, free: Number.isFinite(free) && inside ? free * 2 : NaN, per: inside ? per : NaN, need, mat: par });
+      }
+      l.meas = rows;
+      measLines = new Float32Array(segs);
+      say('Gemessen: grüne Linien = Kontur der Figur, Ringe = Fassung/Leuchtmittel. Tabelle unten beim Leuchtmittel.');
+    } catch (e) { say((e as Error).message, 'error'); }
+    gc.end();
+    await busy(null);
+    ghosts(); panel();
   }
 
   // ---------- Prüfen ----------
@@ -149,7 +277,7 @@ export function mountLamp(root: HTMLElement) {
         let level: Light['level'] = 'ok';
         const b = lightBodies(w, l, 0);
         // Platz um die Fassung: Modell in das Fassungssystem drehen und quer schneiden
-        if (b.sock && l.sink > 0) {
+        if (b.sock && l.sink > 0 && !l.def.column) {
           const F = frame(l.pos, l.n), R = [[F[0], F[4], F[8]], [F[1], F[5], F[9]], [F[2], F[6], F[10]]];
           // Inverse: R^T, -R^T·p
           const t = [0, 1, 2].map((i) => -(R[0][i] * l.pos[0] + R[1][i] * l.pos[1] + R[2][i] * l.pos[2]));
@@ -168,14 +296,14 @@ export function mountLamp(root: HTMLElement) {
               avail = Math.min(avail, Math.hypot(ax + u * dx, ay + u * dy));
             }
           }
-          const r = l.def.sockD / 2 + 0.4 + 2;
+          const r = l.dims.sockD / 2 + 0.4 + 2;
           if (Number.isFinite(avail)) {
             if (avail < r) {
               const s = r / avail;
               need = Math.max(need, s);
-              out.push(`Zu wenig Platz für die ${l.def.name}-Fassung: ${avail < l.def.sockD / 2 + 0.4 ? 'sie bricht seitlich durch die Wand' : `um sie herum bleiben nur ${fmt(avail - l.def.sockD / 2 - 0.4, 1)} mm Wand (mind. 2 mm)`}. Figur auf mindestens ${fmt(Math.ceil(s * 100))} % vergrößern oder eine kleinere Fassung nehmen.`);
+              out.push(`Zu wenig Platz für die ${l.def.name}-Fassung: ${avail < l.dims.sockD / 2 + 0.4 ? 'sie bricht seitlich durch die Wand' : `um sie herum bleiben nur ${fmt(avail - l.dims.sockD / 2 - 0.4, 1)} mm Wand (mind. 2 mm)`}. Figur auf mindestens ${fmt(Math.ceil(s * 100))} % vergrößern oder eine kleinere Fassung nehmen.`);
               level = 'error';
-            } else out.push(`Fassung passt: ${fmt(avail - l.def.sockD / 2 - 0.4, 1)} mm Wand ringsum.`);
+            } else out.push(`Fassung passt: ${fmt(avail - l.dims.sockD / 2 - 0.4, 1)} mm Wand ringsum.`);
           }
         }
         // Leuchtmittel: Kollision bzw. Abstand
@@ -202,8 +330,8 @@ export function mountLamp(root: HTMLElement) {
   // ---------- Wärme ----------
   function heat() {
     const rows: { name: string; src: number; part: number }[] = [];
-    for (const l of lights) rows.push({ name: `${l.def.name} – ${l.bulb.name}`, src: l.bulb.temp, part: partTemp(l.bulb.temp, l.gap ?? (l.cut ? 0.4 : 5), vent) });
-    for (const s of strips) rows.push({ name: `${s.def.name} (${fmt(stripLen(s) / 10, 0)} cm)`, src: s.def.strip!.tempFull, part: partTemp(s.def.strip!.tempFull, 0, vent) });
+    for (const l of lights) rows.push({ name: `${l.def.name} – ${l.bulb.name}${l.def.column ? ` (${fmt(colLen(l) / 10)} cm Streifen, ${fmt(colWatt(l), 1)} W)` : ''}`, src: l.bulb.temp, part: partTemp(l.bulb.temp, l.def.column ? 3 : l.gap ?? (l.cut ? 0.4 : 5), vent) });
+    for (const s of strips) rows.push({ name: `LED-Streifen ${s.type.name} ${s.volt} V (${fmt(stripLen(s) / 10, 0)} cm)`, src: s.type.tempFull, part: partTemp(s.type.tempFull, s.inner ? 0 : 0, vent) });
     const max = rows.reduce((m, r) => Math.max(m, r.part), 0);
     const fdm = MATERIALS.filter((m) => m.kind === 'FDM' && !m.abrasive);
     const order = ['pla', 'petg', 'asa', 'abs', 'pc'];
@@ -225,11 +353,13 @@ export function mountLamp(root: HTMLElement) {
         M = modelOp(w, M, { op: 'hollow', wall: 2.4, drain: 0 });
       }
       const cuts: Manifold[] = [];
+      const extra: IndexedMesh[] = [];
       for (const l of lights) {
         const b = lightBodies(w, l);
+        if (l.def.column) { extra.push(toIndexed(place(columnPart(w, l), l))); if (l.cut) cuts.push(place(b.bulb, l)); }
         if (b.sock) cuts.push(place(b.sock, l));
         if (l.cut) cuts.push(place(b.bulb, l));
-        if (l.cable && l.def.volt !== 3) {
+        if (l.cable && lvolt(l) !== 3) {
           const L = cableLen(M, l);
           cuts.push(place(w.Manifold.cylinder(L + 0.6, 4.5, 4.5, 32).translate([0, 0, -l.sink - L]), l));
         }
@@ -244,7 +374,7 @@ export function mountLamp(root: HTMLElement) {
         M = r.model; plateM = r.plate; pw = r.warn ?? '';
       }
       if (M.status() !== 'NoError' || M.isEmpty()) throw new Error('Ergebnis ist ungültig.');
-      result = { model: toIndexed(M), plate: plateM ? toIndexed(plateM) : null };
+      result = { model: toIndexed(M), plate: plateM ? toIndexed(plateM) : null, extra };
       say(`Lampe erzeugt: ${lights.length} Leuchtmittel, ${strips.length} LED-Streifen${sb ? ', Schalter-Ausschnitt' : ''}${plateOn ? `, Bodenplatte (${PLATE_JOINS.find((j) => j.id === plate.join)!.name})` : ''}.${pw ? ' ' + pw : ''}`, pw ? 'warn' : 'ok');
     } catch (e) { say((e as Error).message, 'error'); }
     gc.end();
@@ -254,18 +384,51 @@ export function mountLamp(root: HTMLElement) {
   }
 
   // ---------- Klicks ----------
+  function addLight(pos: V3, n: V3) {
+    const bulb = lightDef.bulbs.find((b) => b.id === bulbId) ?? lightDef.bulbs[0];
+    const dims = { sockD: lightDef.sockD, sockH: lightDef.sockH, bulbD: bulb.d, bulbL: bulb.l, colD: 20, colH: 60 };
+    const nn: V3 = upright || lightDef.column ? [0, 0, 1] : n;
+    const l: Light = { id: nextId++, def: lightDef, bulb, pos, n: nn, sink: lightDef.sockIn, cut: true, cable: true, dims };
+    lights.push(l); sel = l.id; mode = null;
+    say(`${lightDef.name} gesetzt${upright ? ' (senkrecht)' : ''}. Mit dem Griff im Bild oder den Pfeilen unten verschieben/drehen. „Messen“ zeigt den Platz.`);
+    result = null; measLines = null;
+  }
+  viewer.onContext((pos, n, x, y) => {
+    if (!store.model) return;
+    const m = q('#l-ctx');
+    m.style.left = `${x}px`; m.style.top = `${y}px`; m.hidden = false;
+    m.innerHTML = `<button data-c="light">💡 ${esc(lightDef.name)} hier setzen</button><button data-c="floor">⬇️ Diese Fläche als Boden (Bodenplatte hier)</button>${orient ? '<button data-c="unfloor">↺ Ursprüngliche Lage</button>' : ''}<button data-c="x">Abbrechen</button>`;
+    m.querySelectorAll<HTMLButtonElement>('button').forEach((b) => (b.onclick = () => {
+      m.hidden = true;
+      if (b.dataset.c === 'light') { addLight(pos, n); showModel(); panel(); }
+      else if (b.dataset.c === 'floor' || b.dataset.c === 'unfloor') {
+        orient = b.dataset.c === 'floor' ? rot3(n, [0, 0, -1], orient) : null;
+        work = null; lights = []; strips = []; swAt = null; result = null; sel = null; measLines = null; plateOn = true;
+        say(b.dataset.c === 'floor' ? 'Figur gedreht: die gewählte Fläche liegt jetzt unten, dort kommt die Bodenplatte hin. Leuchtmittel bitte neu setzen.' : 'Ursprüngliche Lage wiederhergestellt.');
+        showModel(true); panel();
+      }
+    }));
+  });
+  root.addEventListener('pointerdown', (e) => { const m = q('#l-ctx'); if (!m.hidden && !m.contains(e.target as Node)) m.hidden = true; });
   viewer.onPick((pos, n) => {
     if (!store.model || !mode) return;
     if (mode === 'light') {
-      const bulb = lightDef.bulbs.find((b) => b.id === bulbId) ?? lightDef.bulbs[0];
-      lights.push({ id: nextId++, def: lightDef, bulb, pos, n, sink: lightDef.sockIn, cut: true, cable: true });
-      say(`${lightDef.name} gesetzt. Noch eins? Weiter klicken – oder unten prüfen.`);
+      addLight(pos, n);
     } else if (mode === 'strip') {
-      if (!pendingA) { pendingA = { pos, n }; say('Anfang gesetzt – jetzt auf das Ende des LED-Streifens klicken.'); }
+      if (!pendingA) { pendingA = { pos, n }; say('Anfang gesetzt – jetzt den nächsten Punkt anklicken. Beliebig viele Abschnitte, zum Schluss „Fertig“.'); }
       else {
         const nn: V3 = [pendingA.n[0] + n[0], pendingA.n[1] + n[1], pendingA.n[2] + n[2]]; const l = Math.hypot(...nn) || 1;
-        strips.push({ id: nextId++, def: lightDef, a: pendingA.pos, b: pos, n: nn.map((v) => v / l) as V3 }); pendingA = null; mode = null;
-        say('LED-Streifen gesetzt (Nut 2,5 mm tief).');
+        const prev = strips[strips.length - 1];
+        const seg: Strip = { id: nextId++, def: lightDef, a: pendingA.pos, b: pos, n: nn.map((v) => v / l) as V3, type: sType, volt: sVolt, inner: sInner };
+        strips.push(seg); pendingA = { pos, n };
+        let hint = '';
+        if (prev && prev.b === seg.a) {
+          const u = prev.b.map((v, i) => v - prev.a[i]), v2 = seg.b.map((v, i) => v - seg.a[i]);
+          const cos = (u[0] * v2[0] + u[1] * v2[1] + u[2] * v2[2]) / ((Math.hypot(...u) * Math.hypot(...v2)) || 1);
+          if (cos < 0) hint = ' Achtung: Knick über 90° – Streifen/Filament dort nicht knicken (Biegeradius ≥ 10 mm), lieber einen Zwischenpunkt setzen.';
+        }
+        if (stripLen(seg) < 10) hint += ' Abschnitt sehr kurz (< 10 mm).';
+        say(`Abschnitt gesetzt (${fmt(stripLen(seg), 0)} mm). Nächsten Punkt anklicken oder „Fertig“.${hint}`, hint ? 'warn' : 'ok');
       }
     } else if (mode === 'switch') { swAt = { pos, n }; mode = null; say(`${sw.name} gesetzt.`); }
     result = null;
@@ -286,7 +449,7 @@ export function mountLamp(root: HTMLElement) {
     const own = MATERIALS.find((m) => m.id === store.materialId) ?? null;
     const mat: Material | null = own ?? h.rec;
     const warns = mat && (lights.length || strips.length) ? materialCheck(mat, { printer: store.printer, maxTemp: h.max, heatSource: 'Leuchtmittel' }) : [];
-    const plan = v ? controlPlan(v, esp, sw, totalWatt(), ledCount()) : null;
+    const plan = v ? controlPlan(v, esp, sw, totalWatt(), ledCount(), channels()) : null;
     const sw230bad = v === 230 && !sw.v230;
     const isStrip = !!lightDef.strip;
     P.innerHTML = `<h3>💡 Lampenbau</h3>
@@ -295,16 +458,25 @@ export function mountLamp(root: HTMLElement) {
       <h4>1 · Leuchtmittel</h4>
       <label class="inline"><b>Art</b><select id="l-type">${groups.map((g) => `<optgroup label="${g}">${LIGHTS.filter((l) => l.group === g).map((l) => `<option value="${l.id}" ${l.id === lightDef.id ? 'selected' : ''}>${l.icon} ${l.name}</option>`).join('')}</optgroup>`).join('')}</select></label>
       ${isStrip ? '' : `<label class="inline"><b>Leuchtmittel</b><select id="l-bulb">${lightDef.bulbs.map((b) => `<option value="${b.id}" ${b.id === bulbId ? 'selected' : ''}>${b.name}</option>`).join('')}</select></label>`}
-      <p class="muted">${esc(lightDef.tip)}${isStrip ? ` Breite ${lightDef.strip!.width} mm, ${fmt(lightDef.strip!.wPerM, 1)} W/m.` : ` Fassung/Modul Ø ${lightDef.sockD} × ${lightDef.sockH} mm (Richtwert).`}</p>
-      <button class="btn ${mode === 'light' || mode === 'strip' ? 'primary' : ''}" id="l-place">${mode === 'light' ? '👉 Jetzt auf die Figur klicken …' : mode === 'strip' ? (pendingA ? '👉 Ende anklicken …' : '👉 Anfang anklicken …') : isStrip ? 'LED-Streifen setzen (2 Klicks)' : 'Setzen: auf die Figur klicken'}</button>
+      <p class="muted">${esc(lightDef.tip)}${isStrip ? '' : ` Fassung/Modul Ø ${lightDef.sockD} × ${lightDef.sockH} mm (Richtwert).`}</p>
+      ${isStrip ? `<label class="inline"><b>Streifentyp</b><select id="l-stype">${STRIP_TYPES.map((t) => `<option value="${t.id}" ${t.id === sType.id ? 'selected' : ''}>${t.name}</option>`).join('')}</select></label>
+        <label class="inline"><b>Spannung</b><select id="l-svolt">${sType.volts.map((v2) => `<option value="${v2}" ${v2 === sVolt ? 'selected' : ''}>${v2} V</option>`).join('')}</select></label>
+        <label class="inline"><b>Einbau</b><select id="l-sin"><option value="0" ${sInner ? '' : 'selected'}>offene Nut außen (2,5 mm, mit Diffusor)</option><option value="1" ${sInner ? 'selected' : ''}>Kanal innen, 1,2 mm unter der Oberfläche</option></select></label>
+        <table class="stats"><tr><td>Breite</td><td>${sType.width} mm (Nut ${fmt(sType.width + 0.6, 1)} mm)</td></tr><tr><td>Anschluss</td><td>${esc(sType.pins)}</td></tr>
+          <tr><td>Steuerung</td><td>${sType.addr ? 'Datenleitung – ESP32 mit WLED' : `${sType.channels} PWM-Kanal${sType.channels > 1 ? 'e' : ''} (MOSFET je Kanal oder fertiger Controller)`}</td></tr>
+          <tr><td>Leistung</td><td>ca. ${fmt(sType.wPerM[sVolt] ?? 0, 1)} W/m, ${sType.ledsPerM} LEDs/m</td></tr></table>
+        <p class="muted">${esc(sType.tip)}${sInner ? ' Kanal innen: Streifen an der Öffnung einschieben, Wand darüber in hellem PLA/PETG (weiß/natur) mit 100 % Füllung drucken, damit es gleichmäßig durchscheint.' : ''}</p>` : `<label class="inline"><b>Ausrichtung</b><select id="l-up"><option value="1" ${upright ? 'selected' : ''}>senkrecht (Licht nach oben)</option><option value="0" ${upright ? '' : 'selected'}>quer zur angeklickten Fläche</option></select></label>`}
+      <p class="muted">Tipp: Rechtsklick auf die Figur → „Leuchtmittel hier setzen“ oder „Diese Fläche als Boden“.</p>
+      <button class="btn ${mode === 'light' || mode === 'strip' ? 'primary' : ''}" id="l-place">${mode === 'light' ? '👉 Jetzt auf die Figur klicken …' : mode === 'strip' ? (pendingA ? '✓ Fertig (Verlauf abschließen)' : '👉 Anfang anklicken …') : isStrip ? 'Verlauf setzen (Punkte anklicken)' : 'Setzen: auf die Figur klicken'}</button>
       ${lights.length || strips.length ? `<table class="stats">${lights.map((l) => `<tr><td><b>${l.def.icon} ${l.def.name}</b> · ${esc(l.bulb.name)}<br>
           <label class="muted">versenkt <input type="number" data-sink="${l.id}" value="${l.sink}" min="0" max="80" step="1" style="width:56px"> mm</label>
           <label class="muted"><input type="checkbox" data-cut="${l.id}" ${l.cut ? 'checked' : ''}> Platz freischneiden</label>
           ${l.def.volt !== 3 ? `<label class="muted"><input type="checkbox" data-cable="${l.id}" ${l.cable ? 'checked' : ''}> Kabelkanal Ø 9 nach unten</label>` : ''}
           ${l.bulb.halogen ? `<div class="issue error">${esc(l.bulb.note ?? '')}</div>` : l.bulb.note ? `<div class="muted">${esc(l.bulb.note)}</div>` : ''}
           ${(l.check ?? []).map((c) => `<div class="issue ${l.level === 'error' && !c.startsWith('Fassung passt') ? 'error' : 'ok'}">${esc(c)}</div>`).join('')}
+          ${l.id === sel ? editBlock(l) : `<button class="linkbtn" data-sel="${l.id}">✋ Verschieben, drehen, Maße, Messen …</button>`}
         </td><td><button class="btn" data-del="${l.id}" title="Entfernen">✕</button></td></tr>`).join('')}
-        ${strips.map((s) => `<tr><td><b>〰️ ${s.def.name}</b> · ${fmt(stripLen(s) / 10, 1)} cm, ca. ${fmt((s.def.strip!.wPerM * stripLen(s)) / 1000, 1)} W</td><td><button class="btn" data-sdel="${s.id}">✕</button></td></tr>`).join('')}</table>` : ''}
+        ${strips.map((s) => `<tr><td><b>〰️ ${s.type.name}, ${s.volt} V</b> · ${s.inner ? 'Kanal innen' : 'Nut außen'} · ${fmt(stripLen(s) / 10, 1)} cm, ca. ${fmt(sWatt(s), 1)} W${s.type.addr ? `, ${Math.round((stripLen(s) * s.type.ledsPerM) / 1000)} LEDs` : ''}</td><td><button class="btn" data-sdel="${s.id}">✕</button></td></tr>`).join('')}</table>` : ''}
       <div class="btnrow"><button class="btn" id="l-check" ${lights.length ? '' : 'disabled'}>Platz, Maßstab &amp; Druckraum prüfen</button></div>
       ${scaleHint ? `<div class="issue warn">${esc(scaleHint)}</div>` : ''}
 
@@ -333,8 +505,8 @@ export function mountLamp(root: HTMLElement) {
       <h4>5 · Figur &amp; Bodenplatte</h4>
       <label class="inline"><b>Figur aushöhlen</b><input type="checkbox" id="l-hollow" ${hollow ? 'checked' : ''}><span class="muted">${store.model.mesh.indices.length / 3 > 300000 ? 'bei so feinen Modellen besser im Slicer: 0 % Infill, 3–4 Wände' : '2,4 mm Wand'}</span></label>
       <label class="inline"><b>Bodenplatte</b><input type="checkbox" id="l-plate" ${plateOn ? 'checked' : ''}></label>
-      ${plateOn ? `<label class="inline"><b>Verbindung</b><select id="l-join">${PLATE_JOINS.map((j) => `<option value="${j.id}" ${j.id === plate.join ? 'selected' : ''}>${j.name}</option>`).join('')}</select></label>
-        <p class="muted">${PLATE_JOINS.find((j) => j.id === plate.join)!.tip}</p>
+      ${plateOn ? `<label class="inline"><b>Verbindung</b><select id="l-join">${PLATE_JOINS.map((j) => `<option value="${j.id}" ${j.id === plate.join ? 'selected' : ''}>${j.icon} ${j.name}</option>`).join('')}</select></label>
+        <p class="muted">${joinText(PLATE_JOINS.find((j) => j.id === plate.join)!)} Einzeln zum Ausprobieren: <a href="#generator">Generatoren</a> → „Bodenverbindung“.</p>
         <label class="inline"><b>Hohlraum-Höhe</b><input type="number" id="l-cav" min="8" max="80" step="1" value="${plate.cavity}"><span class="muted">mm</span></label>
         <label class="inline"><b>Wand am Fuß</b><input type="number" id="l-wall" min="2.5" max="12" step="0.5" value="${plate.wall}"><span class="muted">mm</span></label>
         <label class="inline"><b>Kabelausgang</b><select id="l-exit">${['rechts', 'hinten', 'links', 'vorne'].map((x, i) => `<option value="${i}" ${i === plate.exit ? 'selected' : ''}>${x}</option>`).join('')}</select></label>` : ''}
@@ -345,24 +517,71 @@ export function mountLamp(root: HTMLElement) {
 
     q<HTMLSelectElement>('#l-type').onchange = (e) => { lightDef = LIGHTS.find((l) => l.id === (e.target as HTMLSelectElement).value)!; bulbId = lightDef.bulbs[0]?.id ?? ''; mode = null; pendingA = null; panel(); };
     const bs = root.querySelector<HTMLSelectElement>('#l-bulb'); if (bs) bs.onchange = () => (bulbId = bs.value);
-    q('#l-place').onclick = () => { mode = lightDef.strip ? 'strip' : 'light'; pendingA = null; say(lightDef.strip ? 'Auf den Anfang des LED-Streifens klicken.' : 'Auf die Stelle klicken, an der die Fassung sitzen soll – das Licht zeigt von der Fläche weg.'); panel(); };
+    q('#l-place').onclick = () => { if (mode === 'strip' && pendingA) { mode = null; pendingA = null; say('LED-Verlauf fertig.'); showModel(); panel(); return; } mode = lightDef.strip ? 'strip' : 'light'; pendingA = null; say(lightDef.strip ? 'Auf den Anfang des LED-Streifens klicken.' : 'Auf die Stelle klicken, an der die Fassung sitzen soll – das Licht zeigt von der Fläche weg.'); panel(); };
     P.querySelectorAll<HTMLInputElement>('[data-sink]').forEach((x) => (x.onchange = () => { const l = lights.find((y) => y.id === +x.dataset.sink!)!; l.sink = Math.max(0, +x.value); l.check = undefined; result = null; showModel(); panel(); }));
     P.querySelectorAll<HTMLInputElement>('[data-cut]').forEach((x) => (x.onchange = () => { const l = lights.find((y) => y.id === +x.dataset.cut!)!; l.cut = x.checked; l.gap = undefined; result = null; panel(); }));
     P.querySelectorAll<HTMLInputElement>('[data-cable]').forEach((x) => (x.onchange = () => { lights.find((y) => y.id === +x.dataset.cable!)!.cable = x.checked; result = null; }));
     P.querySelectorAll<HTMLButtonElement>('[data-del]').forEach((b) => (b.onclick = () => { lights = lights.filter((l) => l.id !== +b.dataset.del!); result = null; showModel(); panel(); }));
     P.querySelectorAll<HTMLButtonElement>('[data-sdel]').forEach((b) => (b.onclick = () => { strips = strips.filter((l) => l.id !== +b.dataset.sdel!); result = null; showModel(); panel(); }));
     const ck = root.querySelector<HTMLButtonElement>('#l-check'); if (ck) ck.onclick = () => check();
+    const st = root.querySelector<HTMLSelectElement>('#l-stype'); if (st) st.onchange = () => { sType = STRIP_TYPES.find((t) => t.id === st.value)!; if (!sType.volts.includes(sVolt)) sVolt = sType.volts[sType.volts.length > 1 ? 1 : 0]; panel(); };
+    const sv = root.querySelector<HTMLSelectElement>('#l-svolt'); if (sv) sv.onchange = () => { sVolt = +sv.value as Volt; panel(); };
+    const si = root.querySelector<HTMLSelectElement>('#l-sin'); if (si) si.onchange = () => { sInner = si.value === '1'; };
+    const up = root.querySelector<HTMLSelectElement>('#l-up'); if (up) up.onchange = () => (upright = up.value === '1');
+    P.querySelectorAll<HTMLButtonElement>('[data-sel]').forEach((b) => (b.onclick = () => { sel = +b.dataset.sel!; syncGizmo(); panel(); }));
+    const cur = lights.find((l) => l.id === sel);
+    if (cur) {
+      const E = (id: string) => root.querySelector<HTMLElement>(id);
+      E('#e-close')!.onclick = () => { sel = null; syncGizmo(); panel(); };
+      E('#e-gm')!.onclick = () => { gmode = gmode === 'translate' ? 'rotate' : 'translate'; syncGizmo(); panel(); };
+      E('#e-step')!.onclick = () => { step = step === 1 ? 5 : 1; panel(); };
+      P.querySelectorAll<HTMLButtonElement>('[data-mv]').forEach((b) => (b.onclick = () => { const [ax, sg] = [b.dataset.mv![0], b.dataset.mv![1] === '+' ? 1 : -1]; const d: V3 = [0, 0, 0]; d['xyz'.indexOf(ax)] = sg * step; nudge(cur, d); }));
+      P.querySelectorAll<HTMLButtonElement>('[data-rot]').forEach((b) => (b.onclick = () => { const [ax, sg] = [b.dataset.rot![0], b.dataset.rot![1] === '+' ? 5 : -5]; nudge(cur, [0, 0, 0], ax === 'x' ? [sg, 0] : [0, sg]); }));
+      E('#e-upr')!.onclick = () => { cur.n = [0, 0, 1]; nudge(cur, [0, 0, 0]); };
+      P.querySelectorAll<HTMLInputElement>('[data-pos]').forEach((x) => (x.onchange = () => { const i = +x.dataset.pos!; const d: V3 = [0, 0, 0]; d[i] = +x.value - cur.pos[i]; nudge(cur, d); }));
+      P.querySelectorAll<HTMLInputElement>('[data-dim]').forEach((x) => (x.onchange = () => {
+        const k = x.dataset.dim!, v = Math.max(0, +x.value);
+        if (k === 'total') cur.dims.bulbL = Math.max(0, v - cur.dims.sockH);
+        else (cur.dims as Record<string, number>)[k] = v;
+        cur.check = undefined; cur.meas = undefined; measLines = null; result = null; showModel(); panel();
+      }));
+      const cv = root.querySelector<HTMLSelectElement>('#e-var'); if (cv) cv.onchange = () => { cur.bulb = cur.def.bulbs.find((b) => b.id === cv.value)!; result = null; panel(); };
+      E('#e-meas')!.onclick = () => measure(cur);
+    }
     q<HTMLSelectElement>('#l-vent').onchange = (e) => { vent = +(e.target as HTMLSelectElement).value as 0 | 1 | 2; panel(); };
     q<HTMLSelectElement>('#l-sw').onchange = (e) => { sw = SWITCHES.find((s) => s.id === (e.target as HTMLSelectElement).value)!; if (sw.shape === 'none') swAt = null; result = null; showModel(); panel(); };
     const sp = root.querySelector<HTMLButtonElement>('#l-swplace'); if (sp) sp.onclick = () => { mode = 'switch'; say('Auf die Stelle klicken, an der der Schalter sitzen soll.'); panel(); };
     q<HTMLInputElement>('#l-esp').onchange = (e) => { esp = (e.target as HTMLInputElement).checked; panel(); };
     q<HTMLInputElement>('#l-hollow').onchange = (e) => { hollow = (e.target as HTMLInputElement).checked; result = null; };
     q<HTMLInputElement>('#l-plate').onchange = (e) => { plateOn = (e.target as HTMLInputElement).checked; result = null; panel(); };
-    const jn = root.querySelector<HTMLSelectElement>('#l-join'); if (jn) jn.onchange = () => { plate.join = jn.value as PlateJoin; if (plate.join === 'screw' || plate.join === 'magnet') plate.wall = Math.max(plate.wall, 8); result = null; panel(); };
+    const jn = root.querySelector<HTMLSelectElement>('#l-join'); if (jn) jn.onchange = () => { plate.join = jn.value as PlateJoin; plate.wall = Math.max(plate.wall, PLATE_JOINS.find((j) => j.id === plate.join)!.minWall); result = null; panel(); };
     const cav = root.querySelector<HTMLInputElement>('#l-cav'); if (cav) cav.onchange = () => { plate.cavity = Math.max(8, +cav.value); result = null; panel(); };
     const wl = root.querySelector<HTMLInputElement>('#l-wall'); if (wl) wl.onchange = () => { plate.wall = Math.max(2.5, +wl.value); result = null; };
     const ex = root.querySelector<HTMLSelectElement>('#l-exit'); if (ex) ex.onchange = () => { plate.exit = +ex.value; result = null; };
     const bd = root.querySelector<HTMLButtonElement>('#l-build'); if (bd) bd.onclick = () => build();
+  }
+
+  /** Bearbeiten-Block für das ausgewählte Leuchtmittel. */
+  function editBlock(l: Light) {
+    const D = l.dims;
+    const num = (k: string, label: string, v: number, unit = 'mm') => `<label class="muted">${label} <input type="number" data-dim="${k}" value="${Math.round(v * 10) / 10}" min="0" step="0.1" style="width:64px"> ${unit}</label>`;
+    const ok = (r: NonNullable<Light['meas']>[number]) => Number.isFinite(r.free) ? (r.free >= r.need + (r.mat ? 4 : 1) ? '✓' : '✗') : '–';
+    return `<div class="lampedit">
+      <div class="btnrow"><b>Lage</b>
+        <button class="btn" id="e-gm" title="Griff im 3D-Bild umschalten">${gmode === 'translate' ? '✥ Griff: Verschieben' : '⟳ Griff: Drehen'}</button>
+        <button class="btn" id="e-step">Schritt ${step} mm</button>
+        <button class="btn" id="e-close">Fertig</button></div>
+      <div class="btnrow">${['x', 'y', 'z'].map((a) => `<button class="btn" data-mv="${a}-">${a.toUpperCase()} −</button><button class="btn" data-mv="${a}+">${a.toUpperCase()} +</button>`).join('')}</div>
+      ${l.def.column ? '' : `<div class="btnrow"><button class="btn" data-rot="x-">kippen ↑ −5°</button><button class="btn" data-rot="x+">kippen ↓ +5°</button><button class="btn" data-rot="y-">kippen ← −5°</button><button class="btn" data-rot="y+">kippen → +5°</button><button class="btn" id="e-upr">senkrecht</button></div>`}
+      <div>${['X', 'Y', 'Z'].map((a, i) => `<label class="muted">${a} <input type="number" data-pos="${i}" value="${Math.round(l.pos[i] * 10) / 10}" step="0.5" style="width:70px"></label>`).join(' ')}</div>
+      <b>Maße</b>
+      <div class="dimgrid">${l.def.column
+        ? `<label class="muted">Streifen <select id="e-var">${l.def.bulbs.map((b) => `<option value="${b.id}" ${b.id === l.bulb.id ? 'selected' : ''}>${b.name}</option>`).join('')}</select></label> ${num('colD', 'Säule Ø', D.colD)} ${num("colH", "Höhe", D.colH)}<div class="muted" style="grid-column:1/-1">Streifen ca. ${fmt(colLen(l) / 10, 0)} cm, ${fmt(colWatt(l), 1)} W</div>`
+        : `${num('sockD', 'Fassung Ø', D.sockD)} ${num('sockH', 'Fassung hoch', D.sockH)} ${num('bulbD', 'Lampe oben Ø', D.bulbD)} ${num('total', 'gesamt hoch', D.sockH + D.bulbL)}`}</div>
+      <button class="btn primary" id="e-meas">📏 Platz an dieser Stelle messen</button>
+      ${l.meas ? `<table class="stats"><tr><th>Höhe</th><th>Ø hier</th><th>Umfang</th><th>nötig Ø</th><th></th></tr>${l.meas.map((r) => `<tr><td>${fmt(r.h, 1)}</td><td>${Number.isFinite(r.free) ? `${fmt(r.free, 1)} ${r.mat ? '<span class="muted">voll</span>' : '<span class="muted">hohl</span>'}` : 'außerhalb'}</td><td>${Number.isFinite(r.per) ? fmt(r.per, 0) : '–'}</td><td>${fmt(r.need, 1)}</td><td>${ok(r)}</td></tr>`).join('')}</table>
+        <p class="muted">Höhe ab Fassungsunterkante in mm. „Ø hier“ = doppelter kleinster Abstand von der Achse zur nächsten Wand: <i>voll</i> = Figur ist dort massiv (Außenmaß, braucht nötig Ø + 2 × 2 mm Wand), <i>hohl</i> = freier Innenraum. „Umfang“ = Länge der Kontur um die Achse, „außerhalb“ = Fassung ragt dort aus der Figur. ✗: zu eng – verschieben, Versenkung ändern oder Figur größer skalieren.</p>` : ''}
+    </div>`;
   }
 
   /** Schaltplan als einfache Kette von Kästen. */
@@ -386,7 +605,7 @@ export function mountLamp(root: HTMLElement) {
 
   q('#l-apply').onclick = () => {
     if (!result || !store.model) return;
-    const mesh = result.plate ? mergeMeshes([result.model, result.plate]) : result.model;
+    const mesh = mergeMeshes([result.model, ...(result.plate ? [result.plate] : []), ...(result.extra ?? [])]);
     srcMesh = mesh;
     store.setModel({ index: store.model.index, name: store.model.name, mesh, report: analyze(mesh), repaired: true });
     say('Übernommen – Stützen, Slicer usw. arbeiten jetzt mit der Lampe.');
@@ -395,7 +614,7 @@ export function mountLamp(root: HTMLElement) {
   q('#l-3mf').onclick = () => {
     if (!result || !store.model) return;
     const name = store.model.name.replace(/\.[^.]+$/, '');
-    download(to3MFMulti([{ mesh: result.model, name: `${name} Lampe` }, ...(result.plate ? [{ mesh: result.plate, name: 'Bodenplatte' }] : [])]), `${name}-lampe.3mf`);
+    download(to3MFMulti([{ mesh: result.model, name: `${name} Lampe` }, ...(result.plate ? [{ mesh: result.plate, name: 'Bodenplatte' }] : []), ...(result.extra ?? []).map((mesh, i) => ({ mesh, name: `Lichtsäule ${i + 1}` }))]), `${name}-lampe.3mf`);
   };
 
   let lastModel: IndexedMesh | null = null;
@@ -403,9 +622,28 @@ export function mountLamp(root: HTMLElement) {
     refresh() {
       viewer.setPlate(store.printer.type === 'FDM' ? store.printer.volume : [256, 256, 256]);
       const m = store.model;
-      if (m && m.mesh !== lastModel && m.mesh !== srcMesh) { lastModel = m.mesh; lights = []; strips = []; swAt = null; result = null; msg = ''; scaleHint = ''; showModel(true); }
+      if (m && m.mesh !== lastModel && m.mesh !== srcMesh) { lastModel = m.mesh; lights = []; strips = []; swAt = null; result = null; msg = ''; scaleHint = ''; orient = null; work = null; sel = null; measLines = null; showModel(true); }
       else if (m) showModel();
       panel();
     },
   };
+}
+
+/** Drehmatrix (3×3 zeilenweise), die Richtung a auf b dreht – optional nach einer vorhandenen Drehung. */
+function rot3(a: V3, b: V3, prev: number[] | null): number[] {
+  // a liegt im aktuellen (schon gedrehten) System; neue Drehung danach anwenden
+  const la = Math.hypot(...a), x = a.map((v) => v / la), y = b;
+  const v = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
+  const c = x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+  let R: number[][];
+  if (c < -0.9999) R = [[1, 0, 0], [0, -1, 0], [0, 0, -1]];
+  else {
+    const K = [[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]];
+    const K2 = K.map((r, i) => r.map((_, j) => K[i][0] * K[0][j] + K[i][1] * K[1][j] + K[i][2] * K[2][j]));
+    R = [0, 1, 2].map((i) => [0, 1, 2].map((j) => (i === j ? 1 : 0) + K[i][j] + K2[i][j] / (1 + c)));
+  }
+  const P = prev ? [[prev[0], prev[1], prev[2]], [prev[3], prev[4], prev[5]], [prev[6], prev[7], prev[8]]] : [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  const out: number[] = [];
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) out.push(R[i][0] * P[0][j] + R[i][1] * P[1][j] + R[i][2] * P[2][j]);
+  return out;
 }

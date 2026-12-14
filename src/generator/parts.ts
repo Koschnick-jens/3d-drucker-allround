@@ -1,6 +1,7 @@
 import type { ManifoldToplevel, Manifold, CrossSection as CS } from 'manifold-3d';
 import * as OT from 'opentype.js';
 import { brightness, resampleGray, heightfield } from './image3d';
+import { basePlate, PLATE_DEFAULT, PLATE_JOINS, joinText } from '../connect/connectors';
 type Font = OT.Font;
 // ESM-Build (Vite) hat benannte Exporte, der UMD-Build in Node nur default.
 const parseFont: typeof OT.parse = (OT as unknown as { parse?: typeof OT.parse }).parse ?? (OT as unknown as { default: typeof OT }).default.parse;
@@ -255,4 +256,25 @@ export const GENS: Gen[] = [
       }
       return m;
     } },
+  // 10 Bodenplatten-Verbindungen einzeln: kleiner Testsockel + passende Platte
+  ...PLATE_JOINS.map((j): Gen => ({
+    id: `join-${j.id}`, name: `Bodenverbindung: ${j.name}`, icon: j.icon,
+    desc: `Testsockel mit Hohlraum und passender Bodenplatte. ${j.tip}`,
+    tip: joinText(j),
+    params: [
+      { key: 'round', label: 'Form 0 = eckig, 1 = rund', min: 0, max: 1, step: 1, def: j.round ? 1 : 0 },
+      { key: 'w', label: 'Breite / Ø', min: 30, max: 160, step: 1, def: 50, unit: 'mm' },
+      { key: 'd', label: 'Tiefe (eckig)', min: 30, max: 160, step: 1, def: 50, unit: 'mm' },
+      { key: 'h', label: 'Höhe Sockel', min: 15, max: 80, step: 1, def: 25, unit: 'mm' },
+      { key: 'wall', label: 'Wand', min: 2.5, max: 12, step: 0.5, def: Math.max(4, j.minWall), unit: 'mm' },
+      { key: 'n', label: 'Anzahl Halte-Elemente', min: 2, max: 8, step: 1, def: j.id === 'bayonet' ? 3 : 4 },
+      { key: 'c', label: 'Spiel', min: 0.1, max: 0.5, step: 0.05, def: 0.3, unit: 'mm' },
+    ],
+    note: (p) => p.wall < j.minWall ? { level: 'warn', text: `Für ${j.name} sollte die Wand mindestens ${j.minWall} mm sein.` } : j.round && !p.round ? { level: 'warn', text: 'Bajonett braucht einen runden Sockel zum Drehen – Form auf 1 stellen.' } : null,
+    build: (w, p) => {
+      const box = p.round ? w.Manifold.cylinder(p.h, p.w / 2, p.w / 2, 96) : rrect(w, p.w, p.d, 4).extrude(p.h);
+      const r = basePlate(w, box, { ...PLATE_DEFAULT, cavity: Math.max(8, p.h - 6), wall: p.wall, hooks: p.n, c: p.c, L: Math.min(12, p.h - 10), join: j.id });
+      return r.model.add(r.plate);
+    },
+  })),
 ];

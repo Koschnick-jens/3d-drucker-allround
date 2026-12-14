@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import type { IndexedMesh } from './mesh/types';
 
 /** 3D-Vorschau mit Druckbett, Z nach oben wie im Slicer. */
@@ -12,6 +13,10 @@ export class Viewer {
   private plate = new THREE.Group();
   private problems: THREE.LineSegments | null = null;
   private offset = new THREE.Vector3();
+  private tc: TransformControls | null = null;
+  private tcObj = new THREE.Object3D();
+  private tcBusy = false;
+  private tcCb: ((pos: [number, number, number], n: [number, number, number]) => void) | null = null;
 
   constructor(private el: HTMLElement) {
     THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
@@ -39,6 +44,66 @@ export class Viewer {
     this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+  }
+
+  /**
+   * Verschiebe-/Dreh-Griff (Gizmo) an einem Punkt. n = Richtung, in die +Z des Griffs zeigt.
+   * cb liefert nach jedem Ziehen die neue Lage. null blendet den Griff aus.
+   */
+  gizmo(at: { pos: [number, number, number]; n: [number, number, number] } | null, mode: 'translate' | 'rotate' = 'translate', cb?: (pos: [number, number, number], n: [number, number, number]) => void) {
+    if (!this.tc) {
+      this.tc = new TransformControls(this.camera, this.renderer.domElement);
+      this.tc.setSize(0.8);
+      this.tc.addEventListener('dragging-changed', (e) => {
+        const d = (e as unknown as { value: boolean }).value;
+        this.controls.enabled = !d;
+        if (d) this.tcBusy = true;
+        else {
+          // Klick-Auswertung nach dem Ziehen kurz sperren
+          setTimeout(() => (this.tcBusy = false), 50);
+          const p = this.tcObj.position.clone().sub(this.offset);
+          const n = new THREE.Vector3(0, 0, 1).applyQuaternion(this.tcObj.quaternion).normalize();
+          this.tcCb?.([p.x, p.y, p.z], [n.x, n.y, n.z]);
+        }
+      });
+      this.scene.add(this.tcObj, this.tc.getHelper());
+    }
+    this.tcCb = cb ?? null;
+    if (!at) { this.tc.detach(); this.tc.getHelper().visible = false; return; }
+    this.tcObj.position.set(at.pos[0], at.pos[1], at.pos[2]).add(this.offset);
+    this.tcObj.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(...at.n).normalize());
+    this.tc.setMode(mode);
+    this.tc.setSpace(mode === 'rotate' ? 'local' : 'world');
+    this.tc.attach(this.tcObj);
+    this.tc.getHelper().visible = true;
+  }
+
+  /** Rechtsklick auf das Modell: Punkt, Normale und Bildschirmposition (für ein Kontextmenü). */
+  onContext(cb: (pos: [number, number, number], n: [number, number, number], x: number, y: number) => void) {
+    const dom = this.renderer.domElement;
+    dom.addEventListener('contextmenu', (e) => {
+      const target = this.model.children[0];
+      if (!target) return;
+      e.preventDefault();
+      const r = dom.getBoundingClientRect();
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), this.camera);
+      const hit = ray.intersectObject(target, false)[0];
+      if (!hit || !hit.face) return;
+      const p = hit.point.clone().sub(this.offset), n = hit.face.normal.clone();
+      if (n.dot(ray.ray.direction) > 0) n.negate();
+      cb([p.x, p.y, p.z], [n.x, n.y, n.z], e.clientX - r.left, e.clientY - r.top);
+    });
+  }
+
+  /** Linienzüge (Paare von Punkten) im Modellsystem, z. B. Messkonturen. */
+  addLines(segs: Float32Array, color: number) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(segs, 3));
+    const l = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color, depthTest: false }));
+    l.position.copy(this.offset);
+    l.renderOrder = 13;
+    this.model.add(l);
   }
 
   /** Wie onPick, liefert zusätzlich die Dreiecksnummer und die gedrückten Zusatztasten. */
@@ -86,6 +151,7 @@ export class Viewer {
     let down: [number, number] | null = null;
     dom.addEventListener('pointerdown', (e) => (down = [e.clientX, e.clientY]));
     dom.addEventListener('pointerup', (e) => {
+      if (e.button !== 0 || this.tcBusy || (this.tc && this.tc.axis)) return;
       if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
       const target = this.model.children[0];
       if (!target) return;
