@@ -8,7 +8,8 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "check": "tsc --noEmit && node scripts/run-tests.mjs"
+    "check": "tsc --noEmit && node scripts/run-tests.mjs",
+    "anleitung": "pandoc docs/ANLEITUNG.md -s --metadata title=\"KoschiPrint – Anleitung\" --metadata lang=de --css docs/anleitung.css --embed-resources -o docs/ANLEITUNG.html && cp docs/ANLEITUNG.html public/anleitung.html"
   },
   "keywords": [],
   "author": "",

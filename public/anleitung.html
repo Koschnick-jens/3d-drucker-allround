@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="de" xml:lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc 3.11" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>KoschiPrint – Anleitung</title>
+  <style>
+
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+
+ul.task-list[class]{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+font-size: inherit;
+width: 0.8em;
+margin: 0 0.8em 0.2em -1.6em;
+vertical-align: middle;
+}
+</style>
+  <style type="text/css">body{font-family:-apple-system,Helvetica,Arial,sans-serif;max-width:820px;margin:auto;color:#1d2127;line-height:1.5;font-size:11pt}
+h1{color:#2f8f5b;border-bottom:3px solid #2f8f5b;padding-bottom:6px}
+h2{color:#2f8f5b;margin-top:28px;page-break-after:avoid}
+h3{color:#444}
+code{background:#eef2f0;padding:1px 4px;border-radius:3px}
+hr{border:none;border-top:1px solid #ddd;margin:22px 0}
+li{margin:2px 0}
+@page{margin:16mm}
+</style>
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">KoschiPrint – Anleitung</h1>
+</header>
+<h1 id="koschiprint-anleitung">KoschiPrint – Anleitung</h1>
+<p>Stand: Version 1.0.41 (Dezember 2026) ·
+https://koschi-tester.de/koschiprint/</p>
+<p>KoschiPrint läuft komplett in deinem Browser. Deine Modelle verlassen
+den Rechner nicht – einzige Ausnahme ist die
+<strong>Topologie-Optimierung</strong>, die auf dem eigenen
+Koschi-Server rechnet (nur nach deinem Klick, Daten werden danach
+gelöscht).</p>
+<hr />
+<h2 id="so-ist-die-app-aufgebaut">So ist die App aufgebaut</h2>
+<ul>
+<li><strong>Links das Menü</strong> mit allen Werkzeugen, in Gruppen:
+<em>Modell vorbereiten</em>, <em>Lampen &amp; Licht</em>,
+<em>Erzeugen</em>, <em>Drucken</em>, <em>Drucker</em> (Reihenfolge wie
+in dieser Anleitung). Am Handy ist das Menü eingeklappt: oben rechts
+<strong>☰</strong> öffnet es, daneben steht, auf welcher Seite du
+bist.</li>
+<li><strong>Ganz oben im Menü steht das geladene Modell.</strong> Mit
+<strong>„Laden“</strong> daneben lädst du ein neues Modell von jeder
+Seite aus und bleibst auf der Seite.</li>
+<li><strong>Mitte die 3D-Ansicht:</strong> linke Maustaste = drehen,
+rechte Maustaste = verschieben, Mausrad = zoomen.</li>
+<li><strong>Rechts das Panel</strong> mit Einstellungen, Hinweisen und
+Ergebnissen.</li>
+<li><strong>„Mein Material“</strong> (unten links im Menü): Wählst du
+hier ein Filament, rechnen alle Module damit. Bei „Empfehlung verwenden“
+schlägt jedes Modul selbst ein passendes Material vor.</li>
+<li><strong>Das geladene Modell gilt für alle Module.</strong> Ein
+Modul, das das Modell verändert, hat einen Knopf <strong>„Für alle
+Module übernehmen“</strong> – erst danach arbeiten die anderen Module
+mit dem neuen Stand.</li>
+<li>Zahlenfelder: Schieberegler ziehen oder Zahl eintippen und Enter
+drücken.</li>
+</ul>
+<h3 id="typischer-ablauf">Typischer Ablauf</h3>
+<ol type="1">
+<li><strong>Prüfen &amp; Reparieren</strong> – Modell laden und
+reparieren</li>
+<li>bei Bedarf <strong>Bearbeiten</strong> – schneiden, löschen, Löcher
+schließen</li>
+<li><strong>Einsatzzweck optimieren</strong> – Ausrichtung und
+Slicer-Werte</li>
+<li><strong>Stützen</strong> und <strong>Infill je Bereich</strong> –
+feiner einstellen</li>
+<li><strong>Slicen &amp; G-Code</strong> – Probe-Slice oder 3MF für
+Bambu Studio / OrcaSlicer</li>
+</ol>
+<p>Die Werkzeuge ab „Lampenbau“ und die Generatoren erzeugen eigene
+Teile und brauchen meist kein geladenes Modell.</p>
+<hr />
+<h2 id="prüfen-reparieren">1. 🩺 Prüfen &amp; Reparieren</h2>
+<p>Findet Fehler im Modell (offene Kanten, Löcher, falsch herum zeigende
+Flächen, doppelte Dreiecke, Überschneidungen) und repariert sie
+automatisch.</p>
+<ol type="1">
+<li>Oben den <strong>Drucker</strong> wählen (Bambu Lab P1S, Creality K1
+Max, Elegoo Mars 2, Anycubic Photon Mono M7). Der Druckraum wird in der
+Ansicht als Kasten gezeigt.</li>
+<li><strong>„Modell laden (STL, OBJ, 3MF)“</strong> klicken oder die
+Datei in die Ansicht ziehen.</li>
+<li>Rechts erscheint die <strong>Modellprüfung</strong>. Rote Linien in
+der Ansicht = Fehlerkanten bzw. falsch orientierte Flächen.</li>
+<li>Bei einer 3MF mit mehreren Bauteilen: unter <strong>„Bauteile der
+3MF“</strong> einzelne Teile ein- oder ausblenden; Negativ-Teile aus
+Bambu Studio werden erkannt.</li>
+<li><strong>„Automatisch reparieren“</strong> klicken. Das
+<strong>Reparatur-Protokoll</strong> zeigt, was gemacht wurde.</li>
+<li><strong>„Vorher / Nachher“</strong> schaltet zwischen Original und
+repariertem Modell um.</li>
+<li>Optional <strong>„Wandstärke prüfen“</strong>: färbt zu dünne
+Stellen ein.</li>
+<li>Ergebnis mit <strong>„3MF speichern“</strong> oder <strong>„STL
+speichern“</strong> sichern. Das reparierte Modell wird automatisch für
+alle anderen Module verwendet.</li>
+</ol>
+<hr />
+<h2 id="bearbeiten-editor">2. ✏️ Bearbeiten (Editor)</h2>
+<p>Kleine Änderungen direkt im Browser. Oben gibt es vier Reiter.</p>
+<p><strong>🖱️ Flächen auswählen</strong> 1. Auf das Modell klicken – die
+angeklickte zusammenhängende Fläche wird ausgewählt. 2.
+<strong>Erweitern</strong> / <strong>Umkehren</strong> /
+<strong>Leeren</strong> passen die Auswahl an. 3. Mit der Auswahl:
+<strong>Löschen</strong>, <strong>Löschen + Loch schließen</strong>,
+<strong>Nur Auswahl behalten</strong>, <strong>Eben machen</strong>,
+<strong>Mulden füllen</strong>, <strong>Buckel abtragen</strong>,
+<strong>Glätten</strong>, <strong>absenken</strong> /
+<strong>anheben</strong>. 4. <strong>„Alle Löcher schließen“</strong>
+wirkt auf das ganze Modell.</p>
+<p><strong>✂️ Teilen an Ebene</strong> 1. Lage und Richtung der
+Schnittebene einstellen (die Ebene wird in der Ansicht gezeigt). 2.
+<strong>„Teilen“</strong> – das Modell wird in zwei Teile
+geschnitten.</p>
+<p><strong>🧊 Formen &amp; Werkzeuge</strong> 1. Eine Grundform wählen,
+Maße eingeben, <strong>„Form einfügen“</strong> bzw.
+<strong>„Setzen“</strong> und <strong>„Anwenden“</strong> (hinzufügen
+oder abziehen). 2. <strong>Ganzes Modell:</strong> <strong>Spiegeln
+X/Y/Z</strong>, <strong>„Aufs Bett legen“</strong>.</p>
+<p><strong>⌨️ Text-Befehle</strong> 1. Befehl in Worten eingeben, z. B.
+„skaliere auf 150 %“ oder „drehe um 90 Grad um X“. 2. Unter <strong>„So
+verstanden“</strong> prüfen, dann <strong>„Ausführen“</strong>.</p>
+<p>Danach: <strong>↶ Rückgängig</strong> bei Bedarf, zum Schluss
+<strong>„Für alle Module übernehmen“</strong> oder als <strong>STL /
+3MF</strong> speichern.</p>
+<hr />
+<h2 id="einsatzzweck-optimieren">3. 🎯 Einsatzzweck optimieren</h2>
+<p>Schlägt Ausrichtung, Wände, Naht und Verstärkungen passend zum Zweck
+vor.</p>
+<ol type="1">
+<li>Modell muss geladen sein (Schritt 1).</li>
+<li>Zweck wählen: <strong>🎨 Deko / Optik</strong> (schöne Oberfläche,
+Naht versteckt) oder <strong>⚙️ Mechanisch</strong> (Festigkeit).</li>
+<li>Bei Mechanisch die <strong>Hauptlast-Richtung</strong> angeben – das
+Teil wird so gedreht, dass die Last nicht quer zu den Schichten
+wirkt.</li>
+<li>Rechts stehen <strong>Ausrichtung</strong>,
+<strong>Material</strong> und <strong>Slicer-Einstellungen (Bambu Studio
+/ OrcaSlicer)</strong> mit Begründung.</li>
+<li><strong>„Einstellungen kopieren“</strong> (für den Slicer) oder
+<strong>„Ausgerichtet als 3MF“</strong> herunterladen.</li>
+</ol>
+<hr />
+<h2 id="topologie-optimierung">4. 🦴 Topologie-Optimierung</h2>
+<p>Macht Funktionsteile leichter: Material wird dort entfernt, wo es
+nicht trägt. Rechnet auf dem Koschi-Server (CalculiX + beso) und liefert
+eine geglättete STL.</p>
+<ol type="1">
+<li>Funktionsteil in <strong>Prüfen &amp; Reparieren</strong> laden
+(muss wasserdicht sein).</li>
+<li><strong>1. Markieren</strong> – Pinsel wählen und auf das Modell
+malen (Pinselgröße mit „Pinsel (Radius)“):
+<ul>
+<li><strong>🔵 Lager (fest):</strong> wo das Teil befestigt ist
+(Schraubenlöcher, Auflage).</li>
+<li><strong>🔴 Kraft:</strong> wo die Last angreift; Richtung und Größe
+einstellen. Mit <strong>„+ weitere Kraft“</strong> mehrere Lasten.
+Auswahl „ebene Fläche“ oder „gewölbte Fläche bis zur Kante (z. B.
+Bohrung)“.</li>
+<li><strong>🟢 Bleibt erhalten:</strong> Bereiche, die nicht ausgedünnt
+werden dürfen (Bohrungen, Passflächen).</li>
+<li><strong>✖ Radieren</strong> entfernt Markierungen; „Lager/Erhalten
+löschen“, „Kraft entfernen“ setzen zurück.</li>
+</ul></li>
+<li><strong>2. Einstellungen</strong> – Material und Ziel (wie viel
+Material übrig bleiben soll) wählen.</li>
+<li><strong>3. Optimieren</strong> – Genauigkeit wählen:
+<strong>grob</strong> (~1–3 min), <strong>mittel</strong> (~3–8 min),
+<strong>fein</strong> (~10–25 min), dann <strong>„⚙️
+Optimieren“</strong>. <strong>Abbrechen</strong> ist jederzeit
+möglich.</li>
+<li>Ergebnis mit <strong>„Vorher / Nachher“</strong> vergleichen, dann
+<strong>STL / 3MF</strong> herunterladen oder <strong>„Für alle Module
+übernehmen“</strong>.</li>
+</ol>
+<p>Hinweis: Das Modell wird nur nach dem Klick auf „Optimieren“
+übertragen und nach dem Abholen gelöscht (spätestens nach einer
+Stunde).</p>
+<hr />
+<h2 id="stützen-optimieren">5. 🌲 Stützen optimieren</h2>
+<ol type="1">
+<li>Modell geladen haben.</li>
+<li>Die Überhang-Analyse färbt Stellen ein, die Stützen brauchen.</li>
+<li>Rechts: <strong>Empfehlung (Bambu Studio / OrcaSlicer)</strong> –
+Baum- oder Normalstützen, Z-Abstand, Interface passend zum Filament –
+und Tipps unter <strong>„So lösen sich Stützen leichter“</strong>.</li>
+<li><strong>„Projekt-3MF mit Stützen-Einstellungen“</strong>
+herunterladen und im Slicer öffnen.</li>
+</ol>
+<hr />
+<h2 id="infill-je-bereich">6. 🧱 Infill je Bereich</h2>
+<p>Unterschiedliche Füllung in verschiedenen Höhen/Bereichen.</p>
+<ol type="1">
+<li>Vorgabe wählen: <strong>⚙️ Mechanik-Vorgabe</strong> oder <strong>🎨
+Deko-Vorgabe</strong>.</li>
+<li><strong>Grund-Infill (ganzes Teil):</strong> Muster und Dichte
+einstellen.</li>
+<li><strong>„+ Höhen-Zone hinzufügen“:</strong> Von–bis-Höhe, Muster und
+Dichte für diese Zone.</li>
+<li><strong>Verstärkungs-Zonen:</strong> Bohrungen und Lastpfade werden
+automatisch erkannt und verstärkt; <strong>„Warum so?“</strong> erklärt
+die Wahl.</li>
+<li><strong>„Projekt-3MF mit Infill-Zonen“</strong> herunterladen – die
+Zonen kommen als Modifier in Bambu Studio / OrcaSlicer an.</li>
+</ol>
+<hr />
+<h2 id="verbindungen-einsetzen">7. 🔗 Verbindungen einsetzen</h2>
+<p>Magnet-Taschen, Gewindeeinsätze, Passstifte, Schwalbenschwanz,
+Schnapphaken, Bajonett – direkt ins eigene Modell.</p>
+<p><strong>🔗 Elemente einsetzen</strong> 1. Element und Maße wählen. 2.
+<strong>„Setzen“</strong> und auf die gewünschte Stelle am Modell
+klicken. Unter <strong>„Gesetzt“</strong> stehen alle Elemente;
+<strong>„Alle entfernen“</strong> setzt zurück.</p>
+<p><strong>✂️ Teilen mit Passstiften</strong> 1. Schnittebene festlegen,
+Stiftanzahl und Spiel wählen. 2. Das Modell wird geteilt, beide Hälften
+bekommen passende Stifte/Löcher.</p>
+<p><strong>🧱 Bodenplatte</strong> 1. Verbindungsart der Platte wählen
+(z. B. Schnapphaken, Schrauben). 2. Das Modell wird unten ausgehöhlt und
+bekommt eine passende Bodenplatte.</p>
+<p>Ergebnis unter <strong>„Ergebnis“</strong> prüfen,
+<strong>Drucktipp</strong> lesen, als <strong>STL / 3MF</strong>
+herunterladen.</p>
+<hr />
+<h2 id="lampenbau">8. 💡 Lampenbau</h2>
+<p>Macht aus einer Figur eine Lampe: Leuchtmittel/LEDs setzen, Platz und
+Wärme prüfen, Schalter, Steuerung, Bodenplatte.</p>
+<ol type="1">
+<li>Figur in <strong>Prüfen &amp; Reparieren</strong> laden und
+reparieren.</li>
+<li>Schnellster Weg: <strong>„🪄 Automatisch bestücken“</strong> – sucht
+den Platz, wählt Leuchtmittel, ESP32, USB-C und Touch-Sensor und erklärt
+jede Entscheidung. Alles ist ein Vorschlag und lässt sich ändern.
+<ul>
+<li>Hat die Figur eine <strong>Kugel</strong> (z. B. Kristallkugel),
+erscheint <strong>„💡 Lampe ersetzt die Kugel“</strong>: eine
+Kugel-Leuchte (z. B. E14 G45) sitzt an ihrer Stelle, unten ein flacher
+Deckel mit Kabelraum.</li>
+<li>Hat die 3MF einen vorbereiteten <strong>Lampenplatz aus
+Negativ-Teilen</strong>, erscheint <strong>„💡 Lampenplatz
+übernehmen“</strong>.</li>
+<li><strong>Liegt die Figur in Drucklage</strong> (kopfüber oder auf dem
+Rücken), stellt sie das automatische Bestücken zuerst auf. Rückgängig:
+Rechtsklick auf die Figur → <strong>„↺ Ursprüngliche Lage“</strong>.
+Eigene Standfläche: Rechtsklick → <strong>„⬇️ Diese Fläche als
+Boden“</strong>.</li>
+<li><strong>Flache Wandbilder</strong> (kaum Tiefe, glatte Rückseite)
+werden erkannt: innen ist kein Platz für Licht. Die App schlägt
+stattdessen Hinterleuchtung vor (Lithophane-Maker → „LED-Rahmen“ oder
+LED-Streifen hinten).</li>
+<li><strong>Sehr feine Modelle</strong> (über 600 000 Dreiecke, z. B.
+Scans) werden vorher vereinfacht – Abweichung höchstens 0,02 mm, im
+Druck nicht sichtbar. Sonst reicht der Speicher im Browser nicht.</li>
+<li>Hat die Datei <strong>mehrere Objekte</strong> (z. B. Figur + Fuß +
+Schirm einer fertigen Tischlampe), arbeitet der Lampenbau nur mit dem
+gewählten Objekt; ein Hinweis nennt die anderen Teile.</li>
+</ul></li>
+<li>Oder Schritt für Schritt über die nummerierten Abschnitte:
+<ul>
+<li><strong>1 · Leuchtmittel:</strong> Art (Fassung E14/E27/GU10…,
+LED-Ring, LED-Streifen, Bambu Kit 001 …) und Variante wählen, dann
+<strong>„📍 Platz automatisch finden“</strong> oder <strong>„👉 Jetzt
+auf die Figur klicken“</strong>. Für LED-Streifen: Typ, Breite, Spannung
+und Führung einstellen; die Einführöffnung (Breite × Länge) wird
+verdeckt unten gesetzt.</li>
+<li><strong>2 · Wärme &amp; Material:</strong> Temperaturschätzung,
+passende Lüftungsart und Material-Check.</li>
+<li><strong>3 · Schalter:</strong> Schalterart wählen und Stelle
+anklicken.</li>
+<li><strong>4 · Steuerung:</strong> ESP32 (WLED/ESPHome), USB-Buchse und
+deren Lage. <strong>„⬇ ESP-Programm“</strong> lädt die passende
+Konfiguration.</li>
+<li><strong>5 · Figur &amp; Bodenplatte:</strong> Bodenplatte,
+Verbindungsart und Kabelausgang (rechts/hinten/links/vorne).
+<strong>„Platz, Maßstab &amp; Druckraum prüfen“</strong> prüft alles auf
+einmal.</li>
+<li><strong>6 · Lampe erzeugen:</strong> <strong>„Lampe
+erzeugen“</strong>.</li>
+</ul></li>
+<li>Ansicht: <strong>Ebenen</strong> ein-/ausblenden,
+<strong>Röntgen</strong> zeigt das Innere, <strong>„💡 Licht
+an“</strong> simuliert das Leuchten (Filament daneben wählen). <strong>↶
+Zurück / Vor ↷</strong> für Schritte.</li>
+<li><strong>„📄 Anleitung“</strong> erzeugt eine Bau- und
+Verdrahtungsanleitung, <strong>„3MF herunterladen“</strong> alle
+Teile.</li>
+</ol>
+<p>⚠️ 230-V-Anschlüsse nur durch eine Elektrofachkraft; nur
+LED-Leuchtmittel verwenden.</p>
+<hr />
+<h2 id="lampen-designer">9. 🏮 Lampen-Designer</h2>
+<p>Lampen per Text oder Regler neu erzeugen – mit Fassungshalter, Sockel
+und Bodenplatte.</p>
+<ol type="1">
+<li>Oben beschreiben, z. B. „Tischlampe Spiralschirm 20 cm GU10 PETG“
+oder „Lithophane Zylinder 12 cm Kit 001“, und
+<strong>„Erzeugen“</strong> – oder ein Beispiel anklicken. Unter
+<strong>„Verstanden“</strong> steht, was erkannt wurde.</li>
+<li><strong>Bauform:</strong> Art (Tisch-, Hänge-, Nachtlampe),
+Oberfläche (Glatt, Spirale, Wellen, Faltpapier, Low-Poly, Waben,
+Voronoi, Mond, Pilz, <strong>Lithophane (Foto)</strong>) und Form
+(Zylinder, Kegel, Trichter, Bauch, Glocke, Kugel).</li>
+<li>Maße und Muster mit den Reglern anpassen; <strong>„🎲 Neu
+würfeln“</strong> bei Zufallsmustern.</li>
+<li>Bei <strong>Lithophane (Foto):</strong> <strong>„📷 Foto
+wählen“</strong> (am besten ein breites Panorama) oder <strong>„🧪
+Beispielbild“</strong>.</li>
+<li><strong>Licht &amp; Sockel:</strong> Leuchtmittel und Variante (auch
+<strong>Bambu Lab LED Lamp Kit 001</strong> mit Aufnahmering),
+Sockelhöhe, Bodenplatte, Material.</li>
+<li>Rechts: Wärme-Schätzung, Material-Check, Einkaufsliste,
+Druckhinweise und Warnungen.</li>
+<li><strong>„3MF (alle Teile)“</strong>, <strong>„Schirm als
+STL“</strong> oder <strong>„Als Modell übernehmen“</strong> (z. B. für
+Slicen).</li>
+</ol>
+<p>Tipp Kit 001: Den Sockel mit dem Aufnahmering zuerst einzeln drucken
+und die LED-Einheit probehalber eindrehen.</p>
+<hr />
+<h2 id="lithophane-maker">10. 🖼️ Lithophane-Maker</h2>
+<p>Fotos werden zu Lichtbildern: dunkle Stellen dick, helle dünn – das
+Bild erscheint erst mit Licht dahinter.</p>
+<ol type="1">
+<li>Oben die Form wählen:
+<ul>
+<li><strong>Platte / Herz / Kreis</strong> (Form 0–3, flach oder
+gebogen, mit Rahmen und Standfuß)</li>
+<li><strong>LED-Rahmen (Leuchtbild)</strong> – Bild vorne, Lichtkasten
+für einen LED-Streifen dahinter</li>
+<li><strong>Zylinder- / Prisma-Lampe</strong> – rund oder 4- bis
+8-eckig, Bild läuft rundum</li>
+<li><strong>Würfel aus 4 Platten</strong> – Platten stecken in Nuten von
+Boden- und Deckelrahmen</li>
+<li><strong>Kugel / Mond / Erde</strong> – Bild als Rundum-Karte
+(Seitenverhältnis 2:1)</li>
+</ul></li>
+<li><strong>„📷 Bild wählen“</strong> oder <strong>„🧪
+Beispielbild“</strong> zum Ausprobieren.</li>
+<li>Maße, <strong>Min./Max. Dicke</strong> (Standard 0,8 / 3 mm) und
+<strong>Auflösung</strong> einstellen.</li>
+<li><strong>Lichtsockel:</strong> 0 ohne · 1 Bambu Kit 001 · 2 E14 · 3
+LED-Teelicht · 4 LED-Streifen.</li>
+<li><strong>Ansicht:</strong> 0 = zusammengebaut, 1 = Druckanordnung
+(alle Teile nebeneinander auf dem Bett).</li>
+<li>Rechts unten die <strong>Licht-Vorschau</strong>: so ungefähr sieht
+das Bild beleuchtet aus.</li>
+<li><strong>STL</strong> oder <strong>3MF herunterladen</strong>.</li>
+</ol>
+<p>Drucken: weißes PLA, 0,12 mm Schichten, 100 % Infill, langsam,
+Lithophane aufrecht. Nur LED-Licht verwenden.</p>
+<hr />
+<h2 id="schattenlampen-designer">11. 🕯️ Schattenlampen-Designer</h2>
+<p>Aus einer Schwarz-Weiß-Silhouette wird eine Schablone, die mit einer
+kleinen LED ein Schattenbild an die Wand wirft. Schwarz im Bild =
+Material = Schatten, Weiß = ausgeschnitten = Licht.</p>
+<ol type="1">
+<li>Form wählen:
+<ul>
+<li><strong>Schatten-Zylinder</strong> – LED auf einem Stab in der
+Mitte. <strong>Projektion 0 = rundum</strong> (Bild läuft um den ganzen
+Raum) oder <strong>1 = auf eine Wand</strong> (Bild wird für die Wand
+entzerrt; dafür den <strong>Abstand zur Wand</strong> und die
+<strong>LED-Höhe</strong> einstellen).</li>
+<li><strong>Schatten-Box</strong> – flache Schablone im Fuß, LED
+dahinter; Vergrößerung über „Abstand LED ↔︎ Platte“ und „Abstand Platte ↔︎
+Wand“.</li>
+</ul></li>
+<li><strong>„📷 Bild wählen“</strong> (klare Silhouette, keine
+Graustufen) oder <strong>„🧪 Beispielbild“</strong>.</li>
+<li><strong>Schwelle</strong> (ab wann ein Pixel schwarz zählt) und
+<strong>Umkehren</strong> bei Bedarf.</li>
+<li><strong>Stegbreite für Inseln:</strong> Lose Teile (z. B.
+Buchstaben-Innenräume) werden automatisch mit kurzen Stegen angebunden,
+winzige Splitter entfernt. Rechts steht, wie viele Inseln angebunden
+wurden.</li>
+<li>Rechts unten das <strong>zurückgerechnete Schattenbild</strong> an
+der Wand – so prüfst du, ob alles passt.</li>
+<li><strong>STL / 3MF herunterladen</strong>.</li>
+</ol>
+<p>Licht: klare 5-mm-LED (nicht diffus) – je kleiner die Lichtquelle,
+desto schärfer der Schatten. Lampe mit der Naht-Seite nach hinten
+aufstellen. Drucken: dunkles mattes PLA, mind. 3 Wände bzw. 100 %
+Infill.</p>
+<hr />
+<h2 id="relief-maker">12. 🗿 Relief-Maker</h2>
+<p>Reliefs aus Fotos zum Hinlegen oder Aufhängen.</p>
+<ol type="1">
+<li>Art wählen:
+<ul>
+<li><strong>Relief mit KI-Tiefe</strong> – die KI „Depth Anything V2“
+schätzt, was vorne und hinten ist. Läuft im Browser, das Foto wird nicht
+hochgeladen; beim ersten Mal lädt der Browser das KI-Modell (ca. 25–100
+MB) von Hugging Face.</li>
+<li><strong>Relief aus Helligkeit</strong> – ohne KI: hell = hoch. Gut
+für Logos, Zeichnungen, Höhenkarten.</li>
+<li><strong>Medaillon</strong> – rund, mit Rand und Öse; Höhe aus
+Helligkeit oder (Schalter) KI-Tiefe.</li>
+</ul></li>
+<li><strong>„📷 Bild wählen“</strong> oder <strong>„🧪
+Beispielbild“</strong>.</li>
+<li><strong>Breite / Durchmesser</strong>, <strong>Grundplatte</strong>,
+<strong>Relieftiefe</strong>, <strong>Glätten</strong> und ggf.
+<strong>Höhe umkehren</strong> einstellen.</li>
+<li><strong>STL / 3MF herunterladen</strong>.</li>
+</ol>
+<p>Tipp: liegend drucken, 0,12–0,16 mm Schichten; Farbwechsel nach Höhe
+im Slicer wirkt besonders schön.</p>
+<hr />
+<h2 id="slicen-g-code">13. ✂️ Slicen &amp; G-Code</h2>
+<p>Probe-Slice direkt im Browser (Kiri:Moto) mit G-Code-Vorschau.</p>
+<ol type="1">
+<li>Modell geladen haben.</li>
+<li><strong>Schichthöhe</strong>, <strong>Wände</strong>,
+<strong>Infill</strong> und <strong>Muster</strong>,
+<strong>Stützen</strong>, <strong>Geschwindigkeit</strong>,
+<strong>Düse</strong> einstellen (Material kommt aus „Mein
+Material“).</li>
+<li><strong>„Modell slicen“</strong> – unter <strong>„Ergebnis“</strong>
+stehen Druckzeit, Filamentverbrauch und Schichten.</li>
+<li><strong>„G-Code öffnen“</strong> zeigt die Bahnen, <strong>„G-Code
+herunterladen“</strong> speichert ihn.</li>
+</ol>
+<p>Für den eigentlichen Druck auf dem Bambu P1S ist Bambu Studio meist
+besser – nutze dafür die 3MF-Exporte der anderen Module.</p>
+<hr />
+<h2 id="filament-berater">14. 🧵 Filament-Berater</h2>
+<p>Empfiehlt das passende Material mit ausführlicher Begründung (FDM und
+Resin).</p>
+<ol type="1">
+<li><strong>Drucker</strong> wählen.</li>
+<li>Anforderungen einstellen: <strong>Temperatur im Einsatz</strong>,
+<strong>Dauerlast</strong>, <strong>Schlag / Sturz</strong>,
+<strong>Wichtigkeit Optik</strong>, <strong>Budget bis</strong>
+(€/kg).</li>
+<li>Die Liste zeigt die besten Materialien mit
+<strong>Vorteilen</strong>, <strong>Nachteilen</strong>, Einstellungen
+(Düse, Bett, Gehäuse, <strong>Trocknen</strong>) und
+<strong>„Erhältlich“</strong> (Marken und Produkte).</li>
+<li><strong>„🔩 Düsen-Ratgeber“</strong> hilft bei Düsengröße und
+-material.</li>
+<li><strong>„Mit diesem Material optimieren →“</strong> setzt das
+Material für alle Module.</li>
+</ol>
+<hr />
+<h2 id="generatoren">15. ✨ Generatoren</h2>
+<p>Eigene Teile ohne CAD erzeugen: Box mit Deckel, L-Winkel,
+Stirnzahnrad, Schild mit Text, Lagergehäuse, Kabelclip, Fuß/Dämpfer,
+Schnapphaken, Klick-Stift, Schwalbenschwanz, Toleranztest und die zehn
+Bodenverbindungen für Lampensockel einzeln zum Ausprobieren. (Lithophane
+und Reliefs haben eigene Menüpunkte.)</p>
+<ol type="1">
+<li>Oben links die <strong>Gruppe</strong> wählen (<em>Boxen &amp;
+Halter</em>, <em>Mechanik</em>, <em>Steck- &amp; Klickverbindungen</em>,
+<em>Kalibrierung</em>, <em>Bodenverbindungen (Lampensockel)</em>),
+daneben den Generator.</li>
+<li>Maße und Optionen einstellen (bei „Schild“ auch den Text).
+Live-Hinweise warnen z. B. vor zu starker Dehnung beim
+Schnapphaken.</li>
+<li>Größe, Volumen und Gewicht stehen unter <strong>„Modell“</strong>,
+darunter der <strong>Drucktipp</strong>.</li>
+<li><strong>STL</strong> oder <strong>„3MF herunterladen“</strong>;
+<strong>„Standardwerte“</strong> setzt zurück.</li>
+</ol>
+<hr />
+<h2 id="drucker-baukasten">16. 🛠️ Drucker-Baukasten</h2>
+<p>Eigenen Drucker zusammenstellen – Schritt für Schritt.</p>
+<ol type="1">
+<li><strong>Schritt 1 … n:</strong> Bauform wählen, dann Vorgaben
+(Bauraum, Geschwindigkeit), dann Komponente für Komponente (je bis zu 10
+Optionen mit Preisspanne) – jeweils <strong>„wählen“</strong>, dann
+<strong>„Weiter →“</strong> (zurück mit <strong>„←
+Zurück“</strong>).</li>
+<li>Am Ende: <strong>Teileliste</strong> mit Summe, <strong>„Teileliste
+als CSV“</strong>, Liste der <strong>druckbaren Teile</strong>.</li>
+<li><strong>„printer.cfg für diesen Drucker erzeugen →“</strong> springt
+in den Klipper-Konfigurator.</li>
+</ol>
+<hr />
+<h2 id="drucker-klipper-optimieren">17. ⚙️ Drucker &amp; Klipper
+optimieren</h2>
+<p>Klipper-Konfiguration für einen vorhandenen oder selbst gebauten
+Drucker.</p>
+<ol type="1">
+<li>Unter <strong>„Meine Drucker“</strong> einen Drucker wählen oder neu
+anlegen (<strong>Name</strong>).</li>
+<li><strong>Bauform</strong>, <strong>Bauraum X × Y × Z</strong>,
+<strong>Board</strong>, <strong>Toolhead-Board</strong>,
+<strong>Schrittmotor-Treiber</strong>, <strong>Extruder</strong>,
+<strong>Z-Antrieb / Z-Motoren</strong>, <strong>Z-Sensor</strong> samt
+<strong>Sensor-Versatz</strong>, <strong>Thermistoren</strong>,
+<strong>Riemenrad</strong> und <strong>Oberfläche</strong>
+eintragen.</li>
+<li>Optional <strong>Input Shaper (ADXL345)</strong> aktivieren.</li>
+<li>Die App berechnet <strong>Motorströme</strong>, <strong>max.
+Geschwindigkeit</strong> und <strong>Beschleunigung</strong>.</li>
+<li><strong>„printer.cfg erzeugen“</strong> → <strong>Kopieren</strong>
+oder <strong>Herunterladen</strong>. Darunter stehen
+<strong>Verkabelung</strong> und <strong>Inbetriebnahme</strong> Schritt
+für Schritt (Makros, Bed Mesh, Pressure Advance).</li>
+</ol>
+<hr />
+<h2 id="datenschutz-kurz">Datenschutz kurz</h2>
+<ul>
+<li>Alles läuft im Browser; Modelle und Fotos bleiben auf deinem
+Rechner.</li>
+<li>Ausnahmen: <strong>Topologie-Optimierung</strong> (eigener Server,
+nach dem Abholen gelöscht) und das <strong>KI-Modell</strong> des
+Relief-Makers, das beim ersten Nutzen von Hugging Face geladen wird
+(dein Bild wird nicht übertragen).</li>
+<li>Im Browser gespeichert werden nur Einstellungen, keine Modelle:
+<ul>
+<li>für die Dauer des Tabs (sessionStorage): der gewählte Drucker
+(<code>kp-printer</code>) und, während eine Optimierung läuft, deren
+Auftragsnummer (<code>kp-topo-job</code>);</li>
+<li>dauerhaft (localStorage), bis du sie im Browser löschst: das unter
+„Mein Material“ gewählte Filament (<code>kp-material</code>, nur wenn du
+eins wählst) und welche Ebenen im Lampenbau sichtbar sind
+(<code>kp-lamp-layers</code>).</li>
+</ul></li>
+<li>Ausführlich: Datenschutzerklärung auf koschi-tester.de.</li>
+</ul>
+</body>
+</html>
