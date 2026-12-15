@@ -7,7 +7,7 @@ import { issues } from './mesh/analyze';
 import type { IndexedMesh, MeshReport } from './mesh/types';
 import { store, printerOptions } from './state';
 import { wallThickness, type Thickness } from './mesh/thickness';
-const escH = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const escH = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const myMat = () => MATERIALS.find((m) => m.id === store.materialId) ?? null;

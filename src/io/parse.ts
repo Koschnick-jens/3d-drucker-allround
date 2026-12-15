@@ -81,8 +81,14 @@ interface ObjDef { name: string; verts?: Float32Array; tris?: Uint32Array; comps
 
 const attr = (tag: string, name: string) => {
   const m = new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(tag);
-  return m ? m[1] : null;
+  return m ? xmlText(m[1]) : null;
 };
+/** XML-Zeichen in Attributen zurückwandeln (&amp; → &). Angezeigt wird immer maskiert. */
+const xmlText = (s: string) => s.replace(/&(lt|gt|quot|apos|amp|#\d+|#x[0-9a-f]+);/gi, (_, e: string) => {
+  const k = e.toLowerCase();
+  if (k[0] === '#') { const n = k[1] === 'x' ? parseInt(k.slice(2), 16) : parseInt(k.slice(1), 10); return Number.isFinite(n) && n > 0 && n < 0x110000 ? String.fromCodePoint(n) : ''; }
+  return ({ lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' } as Record<string, string>)[k];
+});
 
 function parseModelXml(xml: string, path: string, store: Map<string, ObjDef>) {
   const objRe = /<object\b([^>]*)>([\s\S]*?)<\/object>/g;
@@ -129,7 +135,7 @@ function partSettings(xml: string | null) {
     while ((pm = pr.exec(om[2]))) {
       const id = attr(pm[1], 'id'), type = attr(pm[1], 'subtype') ?? 'normal_part';
       const nm = /<metadata\s+key="name"\s+value="([^"]*)"/.exec(pm[2]);
-      if (id) parts.set(id, { type, name: nm ? nm[1] : null });
+      if (id) parts.set(id, { type, name: nm ? xmlText(nm[1]) : null });
     }
     map.set(om[1], parts);
   }
@@ -145,7 +151,7 @@ function objectNames(xml: string | null) {
   while ((om = or.exec(xml))) {
     const head = om[2].split(/<part\b/)[0];
     const nm = /<metadata\s+key="name"\s+value="([^"]*)"/.exec(head);
-    if (nm && nm[1].trim()) map.set(om[1], nm[1].trim());
+    if (nm && nm[1].trim()) map.set(om[1], xmlText(nm[1].trim()));
   }
   return map;
 }
@@ -159,7 +165,7 @@ function plateSettings(xml: string | null) {
   while ((pm = pr.exec(xml))) {
     const id = /<metadata\s+key="plater_id"\s+value="(\d+)"/.exec(pm[1]);
     if (!id) continue;
-    const name = /<metadata\s+key="plater_name"\s+value="([^"]*)"/.exec(pm[1])?.[1] ?? '';
+    const name = xmlText(/<metadata\s+key="plater_name"\s+value="([^"]*)"/.exec(pm[1])?.[1] ?? '');
     const or = /<metadata\s+key="object_id"\s+value="([^"]+)"/g;
     let om: RegExpExecArray | null;
     while ((om = or.exec(pm[1]))) if (!map.has(om[1])) map.set(om[1], { plate: +id[1], name });
