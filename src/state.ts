@@ -1,7 +1,11 @@
 import type { IndexedMesh, MeshReport } from './mesh/types';
 import { PRINTERS, type Printer } from './printers';
 
-export interface Model { index: number; name: string; mesh: IndexedMesh; report: MeshReport; repaired: boolean }
+export interface Model {
+  index: number; name: string; mesh: IndexedMesh; report: MeshReport; repaired: boolean;
+  /** Negativteile der 3MF (eingeschaltet, mit eingestellter Größe), z. B. vorbereitete Öffnungen für eine Fassung */
+  negatives?: { name: string; mesh: IndexedMesh }[];
+}
 
 type Fn = () => void;
 const listeners = new Set<Fn>();

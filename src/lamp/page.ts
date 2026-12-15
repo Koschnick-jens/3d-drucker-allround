@@ -4,6 +4,7 @@ import { frame, basePlate, addPlinth, footRatio, footHull, floorRoom, FLOOR_ROOM
 import { makeGuide, makeEsphome, wireFor, priceOf, eur, PRICE_DATE, type GuideCtx } from './guide';
 import { modelOp } from '../edit/cad';
 import { surfacePath, closestSurface, signedDistFn, rayHit, type SurfPt } from './surface';
+import { findOrbs, type Orb } from './orb';
 import { manifold, toIndexed, gcScope } from '../wasm';
 import { mergeMeshes } from '../io/parse';
 import { Viewer } from '../viewer';
@@ -19,7 +20,7 @@ type Mat4 = Parameters<Manifold['transform']>[0];
 const fmt = (n: number, d = 0) => n.toLocaleString('de-DE', { maximumFractionDigits: d, minimumFractionDigits: d });
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-interface Light { id: number; def: LightDef; bulb: Bulb; pos: V3; n: V3; sink: number; cut: boolean; cable: boolean; /** im Sockel, leuchtet von unten durch ein Lichtfenster in die Figur */ base?: boolean; check?: string[]; level?: 'ok' | 'warn' | 'error'; gap?: number; dims: { sockD: number; sockH: number; bulbD: number; bulbL: number; colD: number; colH: number }; meas?: { h: number; free: number; per: number; need: number; mat: boolean }[] }
+interface Light { id: number; def: LightDef; bulb: Bulb; pos: V3; n: V3; sink: number; cut: boolean; cable: boolean; /** im Sockel, leuchtet von unten durch ein Lichtfenster in die Figur */ base?: boolean; check?: string[]; level?: 'ok' | 'warn' | 'error'; gap?: number; dims: { sockD: number; sockH: number; bulbD: number; bulbL: number; colD: number; colH: number }; /** ersetzt eine gedruckte Kugel der Figur (Kugel wird entfernt, Glaskolben sitzt an ihrer Stelle) */ orb?: { c: V3; r: number }; /** Lampenplatz aus den Negativteilen der 3MF: Figur nur mit den Negativteilen schneiden, nichts zusätzlich */ prep?: boolean; meas?: { h: number; free: number; per: number; need: number; mat: boolean }[] }
 type StripMode = 'wall' | 'chan' | 'out';
 const STRIP_MODES: { id: StripMode; name: string }[] = [
   { id: 'wall', name: 'innen an der Wand, mit Führung (Figur wird ausgehöhlt)' },
@@ -88,6 +89,11 @@ export function mountLamp(root: HTMLElement) {
   let gGap: number | null = null, gH = 1.5, gLip = 1.0;
   /** Einführöffnung unten (zwischen den Beinen/unter dem Rock): an, Wunschgröße (0 = so groß wie es passt). */
   let openOn = true, openW = 0, openL = 0;
+  /** erkannte Kugel (z. B. Kristallkugel in den Händen) – kann durch eine echte Lampe ersetzt werden */
+  let orbFound: Orb | null = null, orbFor: IndexedMesh | null = null;
+  /** vorbereiteter Lampenplatz aus den Negativteilen der 3MF (Kugel + Fassungsbohrung darunter) */
+  interface Prep { c: V3; r: number; bore: { d: number; top: number; bottom: number } | null; channels: number; exitOut: boolean; negs: IndexedMesh[] }
+  let prepFound: Prep | null = null, prepFor: unknown = null;
   /** Innenabstand der L-Leisten: frei einstellbar, sonst Streifenbreite + 0,3 mm */
   const gapFor = (wd: number) => gGap ?? wd + 0.3;
   let sType: StripType = STRIP_TYPES[0], sVolt: Volt = 12, sMode: StripMode = 'wall', sWidth = STRIP_TYPES[0].width, sSide: 'belly' | 'back' = 'belly';
@@ -117,6 +123,11 @@ export function mountLamp(root: HTMLElement) {
   const viewer = new Viewer(q('#l-viewer'));
   const busy = async (m: string | null) => { q('#l-busy').hidden = !m; if (m) { q('#l-busy-msg').textContent = m; await new Promise((r) => setTimeout(r, 30)); } };
   const say = (t: string, l: typeof msgLevel = 'ok') => { msg = t; msgLevel = l; };
+  /** Fehlermeldung; „Aborted()“ der Geometrie-Bibliothek heißt fast immer: Rechenspeicher im Browser voll */
+  const sayErr = (e: unknown) => {
+    const t = (e as Error)?.message ?? String(e);
+    say(/abort|out of memory|memory access/i.test(t) ? 'Der Rechenspeicher im Browser ist voll (sehr großes Modell, schon mehrmals berechnet). Bitte die Seite neu laden (F5), das Modell erneut laden und hier noch einmal erzeugen. Hilft das nicht: Modell im Editor vereinfachen.' : t, 'error');
+  };
 
   const voltOf = (): Volt | null => {
     const v = [...lights.map((l) => lvolt(l)), ...strips.map((s) => s.volt)];
@@ -610,7 +621,7 @@ export function mountLamp(root: HTMLElement) {
       if (vis.labels && !glowOn) for (const L of labelList(dz)) if (vis[L.k] && (has[L.k] || (L.k === 'fassung' && has.leucht) || (L.k === 'saeule' && has.fassung))) viewer.addLabel(L.t, L.p, '#' + LAYER_COL[L.k].toString(16).padStart(6, '0'));
       renderLayers(has);
       if (glowOn) viewer.glow(glowParams(dz));
-    } catch (e) { say((e as Error).message, 'error'); }
+    } catch (e) { sayErr(e); }
     gc.end();
   }
   function showModel(recenter = false) {
@@ -686,7 +697,7 @@ export function mountLamp(root: HTMLElement) {
       l.meas = rows;
       measLines = new Float32Array(segs);
       say('Gemessen: grüne Linien = Kontur der Figur, Ringe = Fassung/Leuchtmittel. Tabelle unten beim Leuchtmittel.');
-    } catch (e) { say((e as Error).message, 'error'); }
+    } catch (e) { sayErr(e); }
     gc.end();
     await busy(null);
     ghosts(); panel();
@@ -747,11 +758,107 @@ export function mountLamp(root: HTMLElement) {
         if (def.column) { l.dims.colH = Math.max(20, Math.floor(best.len - 4)); l.pos = [best.c[0], best.c[1], best.z]; l.sink = 0; }
         say(`Platz gefunden: ${def.name} sitzt jetzt mittig im größten Hohlraum (X ${fmt(pos[0], 1)}, Y ${fmt(pos[1], 1)}, Höhe ${fmt(best.z - bb.min[2], 0)} mm über dem Boden)${def.column ? `, Säule ${fmt(l.dims.colH)} mm hoch` : ''}. Mit Griff oder Pfeilen feinjustieren, „Messen“ zeigt die Wand.`);
       }
-    } catch (e) { say((e as Error).message, 'error'); }
+    } catch (e) { sayErr(e); }
     gc.end();
     await busy(null);
     showModel(); panel();
     return placed;
+  }
+
+  // ---------- Kugel erkennen und durch eine echte Lampe ersetzen ----------
+  /** Größte gut sichtbare Kugel der Figur (mind. Ø 25 mm, mind. halb sichtbar) – z. B. eine Kristallkugel in den Händen. */
+  function detectOrb(): Orb | null {
+    if (!store.model) return null;
+    const m = getWork();
+    if (orbFor === m) return orbFound;
+    orbFor = m;
+    try { orbFound = findOrbs(m).find((o) => o.r * 2 >= 25 && o.coverage >= 0.5 && o.err <= o.r * 0.04) ?? null; }
+    catch { orbFound = null; }
+    return orbFound;
+  }
+  /** Negativteile der 3MF auswerten: eine Kugel (Platz für den Glaskolben) und darunter eine senkrechte Bohrung (Fassung). */
+  function detectPrep(): Prep | null {
+    const m = store.model;
+    if (!m || orient) return null; // nach „Fläche als Boden“ passen die Teile nicht mehr zur Lage
+    if (prepFor === m) return prepFound;
+    prepFor = m; prepFound = null;
+    const negs = m.negatives ?? [];
+    if (!negs.length) return null;
+    const info = negs.map((n) => {
+      const P = n.mesh.positions, I = n.mesh.indices, lo: V3 = [Infinity, Infinity, Infinity], hi: V3 = [-Infinity, -Infinity, -Infinity];
+      for (let i = 0; i < P.length; i += 3) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], P[i + k]); hi[k] = Math.max(hi[k], P[i + k]); }
+      let v = 0;
+      for (let t = 0; t < I.length; t += 3) { const a = I[t] * 3, b = I[t + 1] * 3, c = I[t + 2] * 3; v += (P[a] * (P[b + 1] * P[c + 2] - P[b + 2] * P[c + 1]) - P[a + 1] * (P[b] * P[c + 2] - P[b + 2] * P[c]) + P[a + 2] * (P[b] * P[c + 1] - P[b + 1] * P[c])) / 6; }
+      const sz: V3 = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]], fill = Math.abs(v) / Math.max(1e-9, sz[0] * sz[1] * sz[2]);
+      const same = (a: number, b: number) => Math.abs(a - b) <= 0.06 * Math.max(a, b);
+      const kind = same(sz[0], sz[1]) && same(sz[1], sz[2]) && Math.abs(fill - Math.PI / 6) < 0.07 ? 'sphere' : Math.abs(fill - Math.PI / 4) < 0.09 ? 'cyl' : 'other';
+      return { mesh: n.mesh, lo, hi, sz, kind, c: [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2] as V3 };
+    });
+    const sph = info.filter((x) => x.kind === 'sphere').sort((a, b) => b.sz[0] - a.sz[0])[0];
+    if (!sph) return null;
+    const r = sph.sz[0] / 2, c = sph.c;
+    // senkrechte Bohrung direkt unter der Kugel: Achse z, Mitte innerhalb des halben Kugelradius, Oberkante bis knapp unter/in der Kugel
+    const bores = info.filter((x) => x.kind === 'cyl' && x.sz[2] > Math.min(x.sz[0], x.sz[1]) * 0.9 && Math.abs(x.sz[0] - x.sz[1]) < 0.08 * x.sz[0]
+      && Math.hypot(x.c[0] - c[0], x.c[1] - c[1]) < r * 0.5 && x.hi[2] <= c[2] && x.hi[2] >= c[2] - r - 15).sort((a, b) => b.sz[0] - a.sz[0]);
+    const b = bores[0];
+    const wb = wbox();
+    prepFound = {
+      c, r,
+      bore: b ? { d: b.sz[0], top: b.hi[2], bottom: b.lo[2] } : null,
+      channels: info.filter((x) => x.kind === 'cyl' && x !== b).length,
+      exitOut: info.some((x) => x.kind === 'cyl' && (x.lo[0] < wb.min[0] || x.lo[1] < wb.min[1] || x.hi[0] > wb.max[0] || x.hi[1] > wb.max[1])),
+      negs: negs.map((n) => n.mesh),
+    };
+    return prepFound;
+  }
+  /** Vorbereiteten Lampenplatz übernehmen: nur die Negativteile schneiden, Lampe zur Anzeige hineinsetzen, flacher Deckel. */
+  async function usePrep(p: Prep) {
+    const g = globeFor(p.r * 2);
+    if (!g) { say('Keine Kugellampe in der Liste gefunden.', 'error'); panel(); return; }
+    lightDef = g.def; bulbId = g.bulb.id; userPickedType = true;
+    lights = []; strips = []; pendingA = null; shaftAt = null; sel = null; selX = null; mode = null; measLines = null; result = null;
+    esp = false; espAt = null; usb = false; usbAt = null; swAt = null;
+    sw = SWITCHES.find((x) => x.id === 'cord') ?? sw;
+    hollow = false; plateOn = true; floorMode = 'figure'; plate.cavity = 10;
+    addLight([p.c[0], p.c[1], p.c[2]], [0, 0, 1]);
+    const l = lights[lights.length - 1];
+    l.prep = true; l.cut = false; l.cable = false; l.orb = { c: p.c, r: p.r };
+    if (p.bore) l.dims = { ...l.dims, sockD: p.bore.d, sockH: Math.max(5, p.bore.top - p.bore.bottom) };
+    orbFit(l);
+    say(`💡 Vorbereiteter Lampenplatz aus der 3MF übernommen: Kugel Ø ${fmt(p.r * 2, 1)} mm${p.bore ? `, Fassungsbohrung Ø ${fmt(p.bore.d, 1)} × ${fmt(p.bore.top - p.bore.bottom, 0)} mm` : ''}${p.channels ? `, ${p.channels} ${p.channels > 1 ? 'Kabelkanäle' : 'Kabelkanal'}` : ''}. Geschnitten werden nur deine Negativteile; dazu ein flacher Deckel mit 10 mm Kabelraum. Lampe: ${g.def.name} mit ${g.bulb.name} (Ø ${fmt(g.bulb.d)} mm), Schnurschalter im Kabel.`);
+    await build();
+  }
+  /** Kugellampen aus der Liste (Glaskolben rund), passend zum Kugeldurchmesser */
+  function globeFor(d: number) {
+    const all = LIGHTS.filter((x) => !x.strip && !x.column).flatMap((x) => x.bulbs.filter((b) => /kugel|globe/i.test(b.name)).map((b) => ({ def: x, bulb: b })));
+    return all.sort((a, b) => Math.abs(a.bulb.d - d) - Math.abs(b.bulb.d - d))[0] ?? null;
+  }
+  /** Lampe, die eine Kugel ersetzt: Fassung so setzen, dass die Kolbenmitte auf der Kugelmitte bleibt (auch nach Wechsel der Lampe). */
+  function orbFit(l: Light) {
+    if (!l.orb) return;
+    l.sink = l.dims.sockH; l.n = [0, 0, 1];
+    l.pos = [l.orb.c[0], l.orb.c[1], l.orb.c[2] - (l.dims.bulbL - l.dims.bulbD / 2)];
+  }
+  /** Gedruckte Kugel entfernen, Fassung darunter, Glaskolben an ihre Stelle; flacher Deckel mit kleinem Kabelraum. */
+  async function useOrb(o: Orb) {
+    const g = globeFor(o.r * 2);
+    if (!g) { say('Keine Kugellampe in der Liste gefunden.', 'error'); panel(); return; }
+    lightDef = g.def; bulbId = g.bulb.id; userPickedType = true;
+    lights = []; strips = []; pendingA = null; shaftAt = null; sel = null; selX = null; mode = null; measLines = null; result = null;
+    esp = false; espAt = null; usb = false; usbAt = null; swAt = null;
+    sw = SWITCHES.find((x) => x.id === 'cord') ?? sw;
+    hollow = false; plateOn = true; floorMode = 'figure';
+    plate.cavity = 10; // nur ein flacher Kabelraum unter dem Deckel
+    const bulb = g.bulb, def = g.def;
+    // Glaskolben-Mitte liegt bei Fassungsoberkante + Länge − Ø/2 → Fassungsoberkante so, dass die Mitte auf der Kugelmitte liegt
+    const top = o.c[2] - (bulb.l - bulb.d / 2);
+    const keep = upright; upright = true;
+    addLight([o.c[0], o.c[1], top], [0, 0, 1]);
+    upright = keep;
+    const l = lights[lights.length - 1];
+    l.cut = true; l.cable = true; l.orb = { c: o.c, r: o.r }; orbFit(l);
+    say(`🔮 Kugel ersetzt: ${def.name} mit ${bulb.name} (Ø ${fmt(bulb.d)} mm) an der Stelle der gedruckten Kugel (Ø ${fmt(o.r * 2, 1)} mm). Lampe wird erzeugt …`);
+    await build();
   }
 
   // ---------- Prüfen ----------
@@ -817,7 +924,7 @@ export function mountLamp(root: HTMLElement) {
       if (need > 1.001) scaleHint = `Empfohlener Maßstab: ${fmt(Math.ceil(need * 100))} % → ${scaled.map((v) => fmt(v)).join(' × ')} mm. ${scaled.every((v, k) => v <= vol[k]) ? `Passt noch in den ${store.printer.name}.` : `Passt dann NICHT mehr in den ${store.printer.name} (${vol.join(' × ')} mm) – kleinere Fassung wählen (z. B. G9, LED-Ring oder Teelicht) oder die Figur teilen.`} Skalieren geht im Editor mit dem Text-Befehl „skaliere ${Math.ceil(need * 100)} %“; danach die Leuchtmittel neu setzen.`;
       else if (!fitsNow) scaleHint = `Die Figur ist schon jetzt größer als der Bauraum des ${store.printer.name}.`;
       say('Prüfung fertig.');
-    } catch (e) { say((e as Error).message, 'error'); }
+    } catch (e) { sayErr(e); }
     gc.end();
     await busy(null);
     panel();
@@ -884,12 +991,35 @@ export function mountLamp(root: HTMLElement) {
       const posts: Manifold[] = [], cables: Manifold[] = [];
       const extra: IndexedMesh[] = [];
       const baseLights = lights.filter((l) => l.base);
+      const prepL = lights.find((l) => l.prep);
+      const prep = prepL ? detectPrep() : null;
+      if (prepL && prep) {
+        // Lampenplatz aus der 3MF: genau die Negativteile abziehen (bei schon reparierter Figur ändert das nichts mehr)
+        for (const nm of prep.negs) {
+          const mm = new w.Mesh({ numProp: 3, vertProperties: nm.positions, triVerts: nm.indices }); mm.merge();
+          const N = new w.Manifold(mm);
+          if (N.status() === 'NoError' && !N.isEmpty()) cuts.push(N);
+        }
+        notes.push(`Lampenplatz aus deinen Negativteilen: Kugel Ø ${fmt(prep.r * 2, 1)} mm${prep.bore ? `, Fassungsbohrung Ø ${fmt(prep.bore.d, 1)} mm` : ''}${prep.channels ? `, ${prep.channels} ${prep.channels > 1 ? 'Kabelkanäle' : 'Kabelkanal'}` : ''} – sonst wird nichts zusätzlich gebohrt.${prep.exitOut ? ' Das Kabel geht durch deinen Kanal nach außen, der Deckel hat deshalb keinen eigenen Kabelschlitz.' : ''}`);
+      }
       for (const l of lights) {
-        if (l.base) continue;
+        if (l.base || l.prep) continue;
         const b = lightBodies(w, l);
         if (l.def.column) { extra.push(toIndexed(place(columnPart(w, l), l))); if (l.cut) cuts.push(place(b.bulb, l)); }
         if (b.sock) cuts.push(place(b.sock, l));
         if (l.cut) cuts.push(place(b.bulb, l));
+        if (l.orb) {
+          // Kugel ersetzen: gedruckte Kugel weg; um die Fassung ein Kragen, falls die Figur darunter schmaler ist als die Fassung
+          const o = l.orb, rs = l.dims.sockD / 2 + 2.4, zTop = l.pos[2], zBot = Math.max(zFloor, zTop - l.dims.sockH);
+          if (zTop - zBot > 1) M = M.add(w.Manifold.cylinder(zTop - zBot, rs, rs, 72).translate([l.pos[0], l.pos[1], zBot]));
+          cuts.push(w.Manifold.sphere(o.r + 0.4, 96).translate(o.c));
+          const inCav = zTop - l.dims.sockH <= zFloor + (plateOn ? plate.t + plate.cavity : 0);
+          const dK = o.r * 2, dB = l.dims.bulbD, sc = dB / dK;
+          const sizeTxt = Math.abs(sc - 1) < 0.06 ? ' Die Lampe ist fast genau so groß wie die Kugel.'
+            : sc > 1 ? ` Die Lampe (Ø ${fmt(dB)} mm) ist ${fmt(dB - dK, 0)} mm größer als die Kugel, die Hände werden dafür etwas freigeschnitten. Soll sie genau passen: Figur im Editor auf ${fmt(Math.round(sc * 100))} % skalieren („skaliere ${Math.round(sc * 100)} %“) und hier neu erkennen lassen.`
+            : ` Die Lampe (Ø ${fmt(dB)} mm) ist ${fmt(dK - dB, 0)} mm kleiner als die Kugel.`;
+          notes.push(`Gedruckte Kugel (Ø ${fmt(o.r * 2, 1)} mm) entfernt, an ihrer Stelle sitzt die Lampe.${sizeTxt} Die Fassung steckt darunter in einem Kragen (Ø ${fmt(rs * 2, 0)} mm)${inCav ? ' und reicht bis in den Kabelraum – von unten einschieben, Lampe von oben eindrehen' : ' – Fassung von oben einsetzen, Kabel durch den Kanal nach unten'}.`);
+        }
         if (l.cable && lvolt(l) !== 3) {
           const L = cableLen(M, l);
           cables.push(place(w.Manifold.cylinder(L + 0.6, 4.5, 4.5, 32).translate([0, 0, -l.sink - L]), l));
@@ -950,7 +1080,7 @@ export function mountLamp(root: HTMLElement) {
         await busy('Bodenplatte …');
         const vv = voltOf();
         const usbOk = usb && (usbType === 'dc' || vv == null || vv <= 5);
-        const opts: PlateOpts = { ...plate, usb: usbOk && !usbAt, usbType, noExit: usbOk && !!usbAt, esp: esp && espHolder, espPos: espAt ?? undefined };
+        const opts: PlateOpts = { ...plate, usb: usbOk && !usbAt, usbType, noExit: (usbOk && !!usbAt) || !!(prepL && prep?.exitOut), esp: esp && espHolder, espPos: espAt ?? undefined };
         let r;
         try { r = basePlate(w, M, opts); }
         catch (e) {
@@ -1014,7 +1144,7 @@ export function mountLamp(root: HTMLElement) {
       result = { model: toIndexed(M), plate: plateM ? toIndexed(plateM) : null, extra, parts };
       say(`Lampe erzeugt: ${lights.length} Leuchtmittel, ${strips.length} LED-Streifen${sb ? ', Schalter-Ausschnitt' : ''}${plateOn ? `, Bodenplatte (${PLATE_JOINS.find((j) => j.id === plate.join)!.name})` : ''}.${pw ? ' ' + pw : ''}`, pw ? 'warn' : 'ok');
       if (result) { built.set(snap(), { result, zShift, plinthUsed, msg, lvl: msgLevel }); if (built.size > 12) built.delete(built.keys().next().value!); }
-    } catch (e) { say((e as Error).message, 'error'); }
+    } catch (e) { sayErr(e); }
     gc.end();
     await busy(null);
     showModel();
@@ -1078,6 +1208,30 @@ export function mountLamp(root: HTMLElement) {
   });
 
   // ---------- Panel ----------
+  /** Hinweis „Kugel erkannt“ (Erkennung läuft einmal je Modell/Lage im Hintergrund an). */
+  let orbBusy = false;
+  function orbHtml() {
+    if (!store.model) return '';
+    const pr = detectPrep();
+    if (pr) {
+      const g = globeFor(pr.r * 2);
+      return lights.some((l) => l.prep) ? `<div class="issue ok">💡 Lampenplatz aus der 3MF wird verwendet (Kugel Ø ${fmt(pr.r * 2, 1)} mm${pr.bore ? `, Bohrung Ø ${fmt(pr.bore.d, 1)} mm` : ''}).</div>`
+        : `<div class="issue ok">💡 <b>Vorbereiteter Lampenplatz in der 3MF erkannt</b>: Negativteil-Kugel Ø ${fmt(pr.r * 2, 1)} mm${pr.bore ? `, darunter Fassungsbohrung Ø ${fmt(pr.bore.d, 1)} × ${fmt(pr.bore.top - pr.bore.bottom, 0)} mm` : ''}${pr.channels ? `, ${pr.channels} ${pr.channels > 1 ? 'Kabelkanäle' : 'Kabelkanal'}${pr.exitOut ? ' (Ausgang nach außen)' : ''}` : ''}. Die Lampe sitzt außen an der Stelle der Kugel${g ? ` (passend: ${esc(g.def.name)} mit ${esc(g.bulb.name)})` : ''} – keine Elektronik-Box, nur ein flacher Deckel mit Kabelraum.
+        <div class="btnrow"><button class="btn primary" id="l-prep">💡 Lampenplatz übernehmen</button></div></div>`;
+    }
+    if (orbFor !== getWork()) {
+      if (!orbBusy) { orbBusy = true; setTimeout(async () => { await busy('Suche Kugeln an der Figur …'); detectOrb(); orbBusy = false; await busy(null); panel(); }, 50); }
+      return '<p class="muted">Suche nach einer Kugel an der Figur (z. B. Kristallkugel) …</p>';
+    }
+    const o = orbFound;
+    if (!o) return '';
+    const active = lights.some((l) => l.orb);
+    const g = globeFor(o.r * 2);
+    return active ? `<div class="issue ok">🔮 Lampe ersetzt die Kugel (Ø ${fmt(o.r * 2, 1)} mm). Andere Lampe: unten bei der Fassung umstellen, Lage bleibt.</div>`
+      : `<div class="issue ok">🔮 <b>Kugel erkannt</b>: Ø ${fmt(o.r * 2, 1)} mm, ${fmt(o.c[2] - wbox().min[2], 0)} mm über dem Boden (${fmt(o.coverage * 100)} % sichtbar). Statt der gedruckten Kugel kann eine echte Lampe sitzen${g ? ` – z. B. ${esc(g.def.name)} mit ${esc(g.bulb.name)}` : ''}. Die Figur bekommt nur Fassung, Kabelkanal und einen flachen Deckel unten, keine Elektronik-Box.
+        <div class="btnrow"><button class="btn primary" id="l-orb">💡 Lampe ersetzt die Kugel</button></div></div>`;
+  }
+
   function panel() {
     const P = q('#l-panel');
     (q('#l-3mf') as HTMLButtonElement).disabled = (q('#l-apply') as HTMLButtonElement).disabled = !result;
@@ -1098,6 +1252,7 @@ export function mountLamp(root: HTMLElement) {
       <div class="issue warn"><b>⚠ Sicherheitshinweis:</b> ${SAFETY}</div>
       ${msg ? `<div class="issue ${msgLevel}">${esc(msg)}</div>` : ''}
       <h4>1 · Leuchtmittel</h4>
+      ${orbHtml()}
       ${lights.length || strips.length ? '<p class="muted">Wechsel hier tauscht die ganze Beleuchtung: neu bestücken und Lampe sofort neu erzeugen.</p>' : ''}<label class="inline"><b>Art</b><select id="l-type">${groups.map((g) => `<optgroup label="${g}">${LIGHTS.filter((l) => l.group === g).map((l) => `<option value="${l.id}" ${l.id === lightDef.id ? 'selected' : ''}>${l.icon} ${l.name}</option>`).join('')}</optgroup>`).join('')}</select></label>
       ${isStrip ? '' : `<label class="inline"><b>Leuchtmittel</b><select id="l-bulb">${lightDef.bulbs.map((b) => `<option value="${b.id}" ${b.id === bulbId ? 'selected' : ''}>${b.name}</option>`).join('')}</select></label>`}
       <p class="muted">${esc(lightDef.tip)}${isStrip ? '' : ` Fassung/Modul Ø ${lightDef.sockD} × ${lightDef.sockH} mm (Richtwert).`}</p>
@@ -1200,12 +1355,14 @@ export function mountLamp(root: HTMLElement) {
       l.def = d; l.bulb = b; l.sink = d.sockIn;
       l.dims = { ...l.dims, sockD: l.base ? Math.max(d.sockD, b.d) : d.sockD, sockH: d.sockH, bulbD: b.d, bulbL: b.l };
       if (l.base) l.pos = [l.pos[0], l.pos[1], top + l.sink]; // Unterkante bleibt
+      if (l.orb) orbFit(l);
       l.check = undefined; l.meas = undefined; result = null; showModel(); panel();
       build(); // nach dem Wechsel gleich neu erzeugen
     }));
     P.querySelectorAll<HTMLSelectElement>('[data-lbulb]').forEach((x) => (x.onchange = () => {
       const l = lights.find((y) => y.id === +x.dataset.lbulb!)!, b = l.def.bulbs.find((y) => y.id === x.value)!;
       l.bulb = b; l.dims = { ...l.dims, sockD: l.base ? Math.max(l.def.sockD, b.d) : l.dims.sockD, bulbD: b.d, bulbL: b.l };
+      if (l.orb) orbFit(l);
       l.check = undefined; result = null; showModel(); panel();
       build();
     }));
@@ -1226,6 +1383,8 @@ export function mountLamp(root: HTMLElement) {
     const si = root.querySelector<HTMLSelectElement>('#l-sin'); if (si) si.onchange = () => { sMode = si.value as StripMode; panel(); };
     const au = root.querySelector<HTMLButtonElement>('#l-auto'); if (au) au.onclick = () => autoPlace();
     const af = root.querySelector<HTMLButtonElement>('#l-fill'); if (af) af.onclick = () => autoFill();
+    const ob = root.querySelector<HTMLButtonElement>('#l-orb'); if (ob) ob.onclick = () => { if (orbFound) void useOrb(orbFound); };
+    const pb = root.querySelector<HTMLButtonElement>('#l-prep'); if (pb) pb.onclick = () => { const p = detectPrep(); if (p) void usePrep(p); };
     const up = root.querySelector<HTMLSelectElement>('#l-up'); if (up) up.onchange = () => (upright = up.value === '1');
     P.querySelectorAll<HTMLButtonElement>('[data-sel]').forEach((b) => (b.onclick = () => { sel = +b.dataset.sel!; selX = null; if (result) { result = null; showModel(); } else syncGizmo(); panel(); }));
     P.querySelectorAll<HTMLButtonElement>('[data-psel]').forEach((b) => (b.onclick = () => selectPart(b.dataset.psel as PartKey)));
@@ -1415,6 +1574,10 @@ export function mountLamp(root: HTMLElement) {
   }
   async function autoFill() {
     if (!store.model) return;
+    if (!userPickedType) {
+      const p = detectPrep(); if (p) { await usePrep(p); return; }
+      const o = detectOrb(); if (o) { await useOrb(o); return; }
+    }
     await busy('Bestücke automatisch …');
     restoring = true;
     lights = []; strips = []; shaftAt = null; sel = null; selX = null; result = null; measLines = null; mode = null; pendingA = null;
