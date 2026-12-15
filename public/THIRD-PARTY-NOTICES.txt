@@ -520,3 +520,14 @@ Wird nur bei Nutzung von „Relief aus Foto“ vom Browser bei Hugging Face gela
 lithofun (yomboprime) – MIT License
 https://github.com/yomboprime/lithofun – Vorbild für den Lithophane-Generator; es wurde kein Code übernommen.
 ----------------------------------------------------------------
+
+================================================================
+Topologie-Optimierung (Server-Dienst server/topo, läuft auf koschi-tester.de, wird nicht im Browser ausgeliefert)
+----------------------------------------------------------------
+CalculiX CrunchiX (ccx) – GNU General Public License v2 – http://www.calculix.de/
+  Wird als eigenständiges Programm auf dem Server aufgerufen (Debian-Paket calculix-ccx).
+beso (František Löffelmann) – GNU Lesser General Public License v3 – https://github.com/calculix/beso
+  Mitgeliefert in server/topo/beso; geändert in beso_main.py (Konfiguration je Auftrag, BESO_CONF) und beso_filters.py/beso_lib.py (np.linalg.norm statt np.linalg.linalg.norm, numpy 2); Lizenztext: server/topo/beso/LICENSE.
+Gmsh (C. Geuzaine, J.-F. Remacle) – GNU General Public License v2 oder später – https://gmsh.info/
+  Wird als eigenständiges Programm auf dem Server aufgerufen (Debian-Paket gmsh).
+----------------------------------------------------------------

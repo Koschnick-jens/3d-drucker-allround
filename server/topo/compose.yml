@@ -1,0 +1,26 @@
+# KoschiPrint Topologie-Optimierung – eigenständiges Compose-Projekt (ändert die übrige Server-Konfiguration nicht)
+# Start auf dem Server:  docker compose -f /opt/home-server/koschi-topo/compose.yml up -d --build
+services:
+  koschi-topo:
+    build: .
+    container_name: koschi-topo
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8090:8090"   # nur lokal, nginx leitet /koschiprint-api/topo/ hierher (mit Login)
+    environment:
+      TOPO_CPU: "2"
+      TOPO_MAX_ELEMENTS: "60000"
+      TOPO_MAX_ITER: "90"
+      TOPO_TIMEOUT: "1500"
+      TOPO_TTL: "3600"
+      TOPO_MAX_QUEUE: "5"
+    tmpfs:
+      - /data:size=2g,uid=10090,mode=0700   # Aufträge nur im RAM, nach Neustart weg
+      - /tmp:size=256m
+    cpus: 2
+    mem_limit: 3g
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

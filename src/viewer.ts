@@ -142,6 +142,20 @@ export class Viewer {
     col.needsUpdate = true;
   }
 
+  /** Färbt jedes Dreieck nach einer Funktion ein (null = Grundfarbe), ohne die Geometrie neu aufzubauen. */
+  paintBy(color: (tri: number) => [number, number, number] | null) {
+    const m = this.model.children[0] as THREE.Mesh | undefined;
+    if (!m) return;
+    const col = m.geometry.getAttribute('color') as THREE.BufferAttribute;
+    const a = col.array as Float32Array;
+    const nt = a.length / 9;
+    for (let t = 0; t < nt; t++) {
+      const c = color(t) ?? [0.85, 0.66, 0.25];
+      for (let k = 0; k < 3; k++) { const o = (t * 3 + k) * 3; a[o] = c[0]; a[o + 1] = c[1]; a[o + 2] = c[2]; }
+    }
+    col.needsUpdate = true;
+  }
+
   /** Entfernt Hilfskörper (Overlays) wieder, das Modell bleibt. */
   clearOverlays() {
     while (this.model.children.length > 1) this.model.remove(this.model.children[this.model.children.length - 1]);

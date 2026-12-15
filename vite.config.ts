@@ -21,5 +21,7 @@ export default defineConfig({
   optimizeDeps: { exclude: ['manifold-3d'] },
   build: { target: 'es2022', chunkSizeWarningLimit: 2000 },
   define: { __APP_VERSION__: JSON.stringify(info) },
+  // Nur für „npm run dev“: Topologie-Dienst lokal (python3 server/topo/app.py) statt hinter nginx mit Login
+  server: { proxy: { '/koschiprint-api/topo': { target: 'http://127.0.0.1:8090', rewrite: (p) => p.replace(/^\/koschiprint-api\/topo/, ''), headers: { 'X-Auth-User': 'dev' } } } },
   plugins: [versionFile],
 });
