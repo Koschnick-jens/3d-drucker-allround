@@ -128,7 +128,15 @@ store.on(() => {
 // ---------- Worker ----------
 const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
 interface PartInfo { name: string; type: string; tris: number; on: boolean; mesh: IndexedMesh | null; pct?: number; back?: number | null }
-interface Obj { name: string; mesh: IndexedMesh; report: MeshReport; parts?: PartInfo[]; thick?: Thickness; fixed?: { mesh: IndexedMesh; report: MeshReport; log: { steps: string[] } } }
+interface Obj {
+  name: string; mesh: IndexedMesh; report: MeshReport; parts?: PartInfo[]; thick?: Thickness; fixed?: { mesh: IndexedMesh; report: MeshReport; log: { steps: string[] } };
+  /** Bauplatte (1, 2, …) und ihr Name aus Bambu Studio / OrcaSlicer */
+  plate: number; plateName?: string;
+  /** true = „ganze Platte“: alle Objekte der Platte zusammen (members = deren Nummern) */
+  whole: boolean; members?: number[];
+  /** Beschriftung in der Auswahl */
+  label: string;
+}
 let objects: Obj[] = [];
 let current = 0;
 let showFixed = false;
@@ -143,12 +151,15 @@ worker.onmessage = (ev) => {
   else if (d.type === 'loaded') {
     busy();
     objects = d.objects;
+    const base = fileName.replace(/\.[^.]+$/, '');
+    for (const o of objects) {
+      o.label = o.whole ? `Ganze Platte (${o.members!.length} Objekte)` : o.name;
+      if (o.whole) o.name = `${base} – Platte ${o.plate}`;
+    }
     if (objects.length === 1) objects[0].name = fileName;
     current = 0; showFixed = false;
-    const sel = $<HTMLSelectElement>('object');
-    sel.hidden = objects.length < 2;
-    sel.innerHTML = objects.map((o, i) => `<option value="${i}">${escH(o.name)}</option>`).join('');
     $('drop').hidden = true;
+    renderPlates();
     update(true);
   } else if (d.type === 'reloaded') {
     busy();
@@ -172,6 +183,14 @@ worker.onmessage = (ev) => {
   }
 };
 
+/** Namen der Objekte der Datei, die im aktuellen Modell nicht stecken (für Hinweise in den Modulen) */
+function unusedObjects() {
+  const o = objects[current];
+  const used = new Set(o.whole ? o.members : [current]);
+  const rest = objects.map((x, i) => ({ x, i })).filter(({ x, i }) => !x.whole && !used.has(i)).map(({ x }) => (new Set(objects.map((y) => y.plate)).size > 1 ? `${x.name} (Platte ${x.plate})` : x.name));
+  return rest.length ? rest : undefined;
+}
+
 function alertBox(msg: string) {
   $('panel').insertAdjacentHTML('afterbegin', `<div class="issue error">${msg}</div>`);
 }
@@ -189,7 +208,37 @@ const vEl = $('viewer');
 vEl.ondragover = (e) => { e.preventDefault(); vEl.classList.add('over'); };
 vEl.ondragleave = () => vEl.classList.remove('over');
 vEl.ondrop = (e) => { e.preventDefault(); vEl.classList.remove('over'); const f = e.dataTransfer?.files[0]; if (f) loadFile(f); };
-$<HTMLSelectElement>('object').onchange = (e) => { current = +(e.target as HTMLSelectElement).value; showFixed = !!objects[current].fixed; update(true); };
+$<HTMLSelectElement>('object').onchange = (e) => selectObject(+(e.target as HTMLSelectElement).value);
+
+// ---------- Bauplatten (Bambu Studio / OrcaSlicer): Auswahl „Platte 1, Platte 2 …“ oben in der Seitenleiste ----------
+function selectObject(i: number) {
+  if (!objects[i]) return;
+  current = i; showFixed = !!objects[i].fixed;
+  renderPlates();
+  update(true);
+}
+/** Platte wählen: ganze Platte, wenn sie mehrere Objekte hat, sonst ihr einziges Objekt */
+function selectPlate(pn: number) {
+  const i = objects.findIndex((o) => o.plate === pn && o.whole);
+  selectObject(i >= 0 ? i : objects.findIndex((o) => o.plate === pn));
+}
+function renderPlates() {
+  const o = objects[current];
+  const plates = [...new Set(objects.map((x) => x.plate))].sort((a, b) => a - b);
+  const box = $('nav-plates');
+  box.hidden = plates.length < 2;
+  box.innerHTML = plates.length < 2 ? '' : `<span class="muted">Bauplatten</span><div class="plate-chips">${plates.map((pn) => {
+    const n = objects.filter((x) => x.plate === pn && !x.whole).length, nm = objects.find((x) => x.plate === pn)?.plateName;
+    return `<button class="chip${o?.plate === pn ? ' on' : ''}" data-plate="${pn}" title="${escH(nm ? `${nm} – ` : '')}${n} Objekt${n > 1 ? 'e' : ''}">Platte ${pn}${n > 1 ? ` <small>(${n})</small>` : ''}</button>`;
+  }).join('')}</div>`;
+  box.querySelectorAll<HTMLButtonElement>('[data-plate]').forEach((b) => (b.onclick = () => selectPlate(+b.dataset.plate!)));
+  // Auswahl oben: Objekte der gewählten Platte (zuerst „Ganze Platte“)
+  const sel = $<HTMLSelectElement>('object');
+  const mine = objects.map((x, i) => ({ x, i })).filter(({ x }) => x.plate === o?.plate).sort((a, b) => Number(b.x.whole) - Number(a.x.whole));
+  sel.hidden = mine.length < 2;
+  sel.innerHTML = mine.map(({ x, i }) => `<option value="${i}" ${i === current ? 'selected' : ''}>${escH(x.label)}</option>`).join('');
+  sel.title = o && plates.length > 1 ? `Platte ${o.plate}${o.plateName ? ` (${o.plateName})` : ''}` : '';
+}
 
 $('btn-repair').onclick = () => { busy('Reparatur startet …'); worker.postMessage({ type: 'repair', index: current, scale: objects[current]?.parts?.map((p) => (p.pct ?? 100) / 100), back: objects[current]?.parts?.map((p) => p.back ?? null) }); };
 $('btn-view').onclick = () => { showFixed = !showFixed; update(false); };
@@ -203,7 +252,7 @@ function update(recenter: boolean) {
   const best = o.fixed ?? o;
   if (store.model?.mesh !== best.mesh) {
     const negatives = (o.parts ?? []).filter((p) => p.on && p.type === 'negative_part' && p.mesh).map((p) => ({ name: p.name, mesh: clipBack(scaleAbout(p.mesh!, (p.pct ?? 100) / 100), p.back ?? null) }));
-    store.setModel({ index: current, name: o.name, mesh: best.mesh, report: best.report, repaired: !!o.fixed, negatives: negatives.length ? negatives : undefined, siblings: objects.length > 1 ? objects.map((x) => x.name) : undefined });
+    store.setModel({ index: current, name: o.name, mesh: best.mesh, report: best.report, repaired: !!o.fixed, negatives: negatives.length ? negatives : undefined, siblings: unusedObjects() });
   }
   viewer.show(view.mesh, view.report.problemLines, view.report.flippedTris, recenter);
   if (!(showFixed && o.fixed) && o.parts) {

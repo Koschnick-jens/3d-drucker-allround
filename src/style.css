@@ -128,6 +128,7 @@ details.hist summary { cursor: pointer; color: var(--muted); }
   .nav-current { display:block; font-size:13px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .nav-toggle { display:block; }
   body:not(.nav-open) #menu, body:not(.nav-open) .mymat, body:not(.nav-open) .nav-foot, body:not(.nav-open) .nav-model { display:none; }
+  .nav-plates { margin:8px 0 0; }
   body.nav-open .nav-current { display:none; }
 }
 .gen-grp { flex-shrink:0; }
@@ -146,3 +147,7 @@ details.hist summary { cursor: pointer; color: var(--muted); }
 @media (max-width: 900px) { .nav-head { flex-wrap:nowrap; } .koschiwerk { flex-basis:auto; margin:0 0 0 2px; } .koschiwerk b { display:none; } }
 .nav .legal-links a, .nav a.koschiwerk { display:inline-flex; padding:0; border-radius:0; background:none; }
 .nav .legal-links a { font-size:12px; }
+.nav-plates { margin:-2px 4px 10px; font-size:12px; }
+.nav-plates .plate-chips { display:flex; flex-wrap:wrap; gap:4px; margin-top:4px; }
+.nav-plates .chip { font-size:12px; padding:3px 9px; }
+.nav-plates .chip small { color:var(--muted); }

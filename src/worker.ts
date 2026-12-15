@@ -56,7 +56,18 @@ onmessage = async (ev: MessageEvent) => {
         originals.push(rec);
         const report = analyze(welded);
         const view = copy(welded);
-        out.push({ name: o.name, mesh: view, report, parts: partInfo(rec) });
+        out.push({ name: o.name, mesh: view, report, parts: partInfo(rec), plate: o.plate ?? 1, plateName: o.plateName, whole: false });
+      }
+      // Bauplatten mit mehreren Objekten: zusätzlich „ganze Platte“ – alle Objekte zusammen, Teile einzeln abschaltbar
+      const plateNos = [...new Set(objs.map((o) => o.plate ?? 1))];
+      for (const pn of plateNos) {
+        const members = objs.map((o, i) => ({ o, i })).filter((x) => (x.o.plate ?? 1) === pn);
+        if (members.length < 2) continue;
+        progress(`Platte ${pn}: alle Teile zusammen …`);
+        const parts: LoadedPart[] = members.flatMap(({ o }) => o.parts ?? [{ name: o.name, type: 'normal_part', mesh: o.mesh }]);
+        const rec = { name: `Platte ${pn}`, mesh: weld(mergeMeshes(parts.filter((x) => x.type === 'normal_part').map((x) => x.mesh))), parts, on: parts.map(() => true) };
+        originals.push(rec);
+        out.push({ name: `Platte ${pn} – ganze Platte (${members.length} Objekte)`, mesh: copy(rec.mesh), report: analyze(rec.mesh), parts: partInfo(rec), plate: pn, plateName: members[0].o.plateName, whole: true, members: members.map((x) => x.i) });
       }
       postMessage({ type: 'loaded', objects: out });
       getWasm(); // schon mal vorladen

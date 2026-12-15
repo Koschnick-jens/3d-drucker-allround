@@ -5,7 +5,7 @@ export interface Model {
   index: number; name: string; mesh: IndexedMesh; report: MeshReport; repaired: boolean;
   /** Negativteile der 3MF (eingeschaltet, mit eingestellter Größe), z. B. vorbereitete Öffnungen für eine Fassung */
   negatives?: { name: string; mesh: IndexedMesh }[];
-  /** Namen aller Objekte der geladenen Datei (bei mehrteiligen 3MF), das gewählte ist `index` */
+  /** Namen der Objekte der geladenen Datei, die in diesem Modell nicht stecken (andere Platten/Objekte) */
   siblings?: string[];
 }
 

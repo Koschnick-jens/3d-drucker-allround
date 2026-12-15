@@ -4,7 +4,13 @@ import type { IndexedMesh } from '../mesh/types';
 /** Bauteil einer Bambu/Orca-3MF: normal_part wird gedruckt, negative_part abgezogen, modifier_part/support_* nur Einstellungen. */
 export interface LoadedPart { name: string; type: string; mesh: IndexedMesh }
 /** mesh = nur die gedruckten Teile (normal_part); parts listet alle Bauteile, wenn die Datei sie unterscheidet. */
-export interface LoadedObject { name: string; mesh: IndexedMesh; parts?: LoadedPart[] }
+export interface LoadedObject {
+  name: string; mesh: IndexedMesh; parts?: LoadedPart[];
+  /** Bauplatte in Bambu Studio / OrcaSlicer (1, 2, …); fehlt bei Dateien ohne Platten */
+  plate?: number;
+  /** eigener Name der Platte, falls in Bambu Studio vergeben */
+  plateName?: string;
+}
 
 export function parseFile(name: string, data: ArrayBuffer): LoadedObject[] {
   const ext = name.toLowerCase().split('.').pop();
@@ -130,10 +136,42 @@ function partSettings(xml: string | null) {
   return map;
 }
 
+/** Objektnamen aus Metadata/model_settings.config (die 3D-Datei selbst hat oft nur Nummern). */
+function objectNames(xml: string | null) {
+  const map = new Map<string, string>();
+  if (!xml) return map;
+  const or = /<object\s+id="([^"]+)"[^>]*>([\s\S]*?)<\/object>/g;
+  let om: RegExpExecArray | null;
+  while ((om = or.exec(xml))) {
+    const head = om[2].split(/<part\b/)[0];
+    const nm = /<metadata\s+key="name"\s+value="([^"]*)"/.exec(head);
+    if (nm && nm[1].trim()) map.set(om[1], nm[1].trim());
+  }
+  return map;
+}
+
+/** Bauplatten aus Metadata/model_settings.config: Objekt-ID → Plattennummer und -name. */
+function plateSettings(xml: string | null) {
+  const map = new Map<string, { plate: number; name: string }>();
+  if (!xml) return map;
+  const pr = /<plate>([\s\S]*?)<\/plate>/g;
+  let pm: RegExpExecArray | null;
+  while ((pm = pr.exec(xml))) {
+    const id = /<metadata\s+key="plater_id"\s+value="(\d+)"/.exec(pm[1]);
+    if (!id) continue;
+    const name = /<metadata\s+key="plater_name"\s+value="([^"]*)"/.exec(pm[1])?.[1] ?? '';
+    const or = /<metadata\s+key="object_id"\s+value="([^"]+)"/g;
+    let om: RegExpExecArray | null;
+    while ((om = or.exec(pm[1]))) if (!map.has(om[1])) map.set(om[1], { plate: +id[1], name });
+  }
+  return map;
+}
+
 export function parse3MF(bytes: Uint8Array): LoadedObject[] {
   const files = unzipSync(bytes, { filter: (f) => { const n = f.name.toLowerCase(); return n.endsWith('.model') || n === 'metadata/model_settings.config'; } });
   const cfgKey = Object.keys(files).find((p) => p.toLowerCase() === 'metadata/model_settings.config');
-  const settings = partSettings(cfgKey ? strFromU8(files[cfgKey]) : null);
+  const cfgXml = cfgKey ? strFromU8(files[cfgKey]) : null;
+  const settings = partSettings(cfgXml), plates = plateSettings(cfgXml), names = objectNames(cfgXml);
   if (cfgKey) delete files[cfgKey];
   const store = new Map<string, ObjDef>();
   for (const [p, data] of Object.entries(files)) parseModelXml(strFromU8(data), p, store);
@@ -182,9 +220,12 @@ export function parse3MF(bytes: Uint8Array): LoadedObject[] {
     }
     const normal = parts.filter((p) => p.type === 'normal_part');
     if (!normal.length) continue;
-    out.push({ name: root.name, mesh: mergeMeshes(normal.map((p) => p.mesh)), parts: parts.length > 1 ? parts : undefined });
+    const pl = plates.get(id);
+    out.push({ name: names.get(id) ?? root.name, mesh: mergeMeshes(normal.map((p) => p.mesh)), parts: parts.length > 1 ? parts : undefined, plate: pl?.plate, plateName: pl?.name || undefined });
   }
   if (!out.length) throw new Error('In der 3MF wurden keine Netze gefunden.');
+  // nach Platte sortieren (Reihenfolge innerhalb der Platte bleibt)
+  if (out.some((o) => o.plate)) out.sort((a, b) => (a.plate ?? 999) - (b.plate ?? 999));
   return out;
 }
 

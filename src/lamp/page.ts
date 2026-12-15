@@ -1208,11 +1208,12 @@ export function mountLamp(root: HTMLElement) {
   let orbBusy = false;
   /** Datei mit mehreren Objekten: Lampenbau arbeitet nur mit dem gewählten – fertige Lampenteile (Fuß, Schirm, Platte) werden nicht mitbenutzt. */
   function siblingsHtml() {
-    const sib = store.model?.siblings;
-    if (!sib || sib.length < 2) return '';
-    const others = sib.filter((_, i) => i !== store.model!.index);
-    const lampish = others.filter((n) => /fu(ss|ß)|foot|base|sockel|boden|plate|platte|schirm|shade|stab|rod|pole|lamp/i.test(n));
-    return `<div class="issue warn">🧩 Die Datei hat ${sib.length} Objekte – der Lampenbau arbeitet nur mit <b>${esc(store.model!.name)}</b>. ${lampish.length ? `Teile wie ${lampish.slice(0, 3).map((n) => `„${esc(n)}“`).join(', ')} sehen nach einer fertigen Lampe aus (Fuß, Schirm, Platte): diese werden <b>nicht</b> mitbenutzt, die Elektronik kommt in einen eigenen Sockel bzw. die Figur. Für das vorhandene Lampenteil es unter <a href="#repair">Prüfen &amp; Reparieren</a> oben auswählen.` : `Andere Objekte (${others.slice(0, 3).map((n) => `„${esc(n)}“`).join(', ')}${others.length > 3 ? ' …' : ''}) – z. B. eine mitgelieferte Bodenplatte – werden nicht mitbenutzt; Auswahl oben unter <a href="#repair">Prüfen &amp; Reparieren</a>.`}</div>`;
+    const others = store.model?.siblings;
+    if (!others?.length) return '';
+    const lampish = others.filter((n) => /fu(ss|ß)|foot|base|sockel|boden|plate|platte|schirm|shade|stab|rod|pole|lamp|cylinder/i.test(n));
+    const list = (a: string[]) => a.slice(0, 3).map((n) => `„${esc(n)}“`).join(', ') + (a.length > 3 ? ' …' : '');
+    const one = others.length === 1;
+    return `<div class="issue warn">🧩 Die Datei hat noch ${one ? 'ein weiteres Objekt, das' : `${others.length} weitere Objekte, die`} hier <b>nicht</b> mitbenutzt ${one ? 'wird' : 'werden'}: ${list(others)}. ${lampish.length ? `Teile wie ${list(lampish)} sehen nach einer fertigen Lampe aus (Fuß, Schirm, Stab) – die Elektronik kommt sonst in einen eigenen Sockel bzw. die Figur. ` : ''}Andere Auswahl: oben links unter „Bauplatten“ (bei mehreren Platten) oder unter <a href="#repair">Prüfen &amp; Reparieren</a> im Auswahlfeld oben – „Ganze Platte“ nimmt alle Objekte einer Platte zusammen.</div>`;
   }
   function orbHtml() {
     if (!store.model) return '';

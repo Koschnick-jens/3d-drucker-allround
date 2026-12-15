@@ -14,6 +14,11 @@ KoschiPrint läuft komplett in deinem Browser. Deine Modelle verlassen den Rechn
   **☰** öffnet es, daneben steht, auf welcher Seite du bist.
 - **Ganz oben im Menü steht das geladene Modell.** Mit **„Laden“** daneben lädst du ein neues Modell von jeder
   Seite aus und bleibst auf der Seite.
+- **Bauplatten:** Hat eine 3MF aus Bambu Studio oder OrcaSlicer mehrere Platten, stehen darunter Knöpfe
+  **„Platte 1“, „Platte 2“ …** (in Klammern die Zahl der Objekte, der Plattenname erscheint beim Daraufzeigen).
+  Ein Klick lädt die Platte – liegen mehrere Objekte darauf, alle zusammen. Einzelne Objekte der Platte wählst du
+  unter **Prüfen & Reparieren** im Auswahlfeld oben; **„Ganze Platte“** nimmt alle zusammen, und jedes Objekt
+  lässt sich dort per Haken weglassen.
 - **Mitte die 3D-Ansicht:** linke Maustaste = drehen, rechte Maustaste = verschieben, Mausrad = zoomen.
 - **Rechts das Panel** mit Einstellungen, Hinweisen und Ergebnissen.
 - **„Mein Material“** (unten links im Menü): Wählst du hier ein Filament, rechnen alle Module damit. Bei
