@@ -2,13 +2,14 @@
  * Lampen-Designer: eigene parametrische Lampenschirme (Bauformen wie sie auf MakerWorld & Co. beliebt sind,
  * aber selbst konstruiert) + Sockel mit Fassungshalter und Bodenplatte.
  */
+import { lightBase } from '../litho/core';
 import type { Manifold, ManifoldToplevel } from 'manifold-3d';
 import { basePlate, PLATE_DEFAULT, PLATE_JOINS, type PlateJoin } from '../connect/connectors';
 import { LIGHTS, type LightDef, type Bulb } from './data';
 
 export type LampKind = 'table' | 'pendant' | 'night';
 export type Profile = 'zyl' | 'kegel' | 'trichter' | 'bauch' | 'glocke' | 'kugel';
-export type Surface = 'glatt' | 'spirale' | 'welle' | 'falten' | 'facetten' | 'waben' | 'voronoi' | 'mond' | 'pilz';
+export type Surface = 'glatt' | 'spirale' | 'welle' | 'falten' | 'facetten' | 'waben' | 'voronoi' | 'mond' | 'pilz' | 'litho';
 
 export interface LampSpec {
   kind: LampKind; profile: Profile; surface: Surface;
@@ -36,6 +37,7 @@ export const SURFACES: { id: Surface; name: string; icon: string; tip: string }[
   { id: 'waben', name: 'Waben-Lochmuster', icon: '🐝', tip: 'Sechseck-Löcher, Licht fällt direkt durch. Ohne Stützen druckbar, wenn die Löcher spitz nach oben zeigen.' },
   { id: 'voronoi', name: 'Voronoi', icon: '🕸️', tip: 'Organisches Zellen-Gitter. Stegbreite ≥ 3 mm, sonst wird es instabil.' },
   { id: 'mond', name: 'Mond (Krater)', icon: '🌕', tip: 'Kugel mit Kratern – dünne Stellen leuchten heller (Lithophane-Effekt). Weißes PLA/PETG, 100 % Füllung.' },
+  { id: 'litho', name: 'Lithophane (Foto)', icon: '🖼️', tip: 'Foto läuft einmal rundum im Schirm: dunkle Stellen dick, helle dünn – leuchtet erst mit Licht als Bild. Außen glatt, weißes PLA, 100 % Infill, 0,12 mm. Formen: Zylinder, Kegel, Bauch, Glocke …' },
   { id: 'pilz', name: 'Pilz (Hut auf Stiel)', icon: '🍄', tip: 'Hut sitzt mit drei Stegen auf dem Fassungsrohr. Hut kopfüber drucken.' },
 ];
 export const PROFILES: { id: Profile; name: string }[] = [
@@ -47,6 +49,19 @@ export const KINDS: { id: LampKind; name: string }[] = [{ id: 'table', name: 'Ti
 export const DEFAULT_SPEC: LampSpec = {
   kind: 'table', profile: 'bauch', surface: 'spirale', h: 200, db: 140, dt: 110, belly: 12, wall: 1.6,
   n: 18, amp: 4, twist: 120, rows: 8, strut: 3.5, seed: 7, lightId: 'gu10', bulbId: 'jens', join: 'snap', material: 'petg', baseH: 28,
+};
+
+/** Foto für den Lithophane-Schirm (Helligkeit 0…1, Zeile 0 = oben); wird von der Designer-Seite gesetzt. */
+let lithoImg: { g: Float32Array; gw: number; gh: number } | null = null;
+export const setLithoImage = (img: typeof lithoImg) => { lithoImg = img; };
+export const hasLithoImage = () => !!lithoImg;
+const LITHO_TMIN = 0.8, LITHO_TMAX = 3, LITHO_RIM = 3;
+const lithoT = (u: number, v: number) => {
+  if (!lithoImg) return LITHO_TMAX;
+  const { g, gw, gh } = lithoImg, x = Math.min(gw - 1, Math.max(0, u * (gw - 1))), y = Math.min(gh - 1, Math.max(0, v * (gh - 1)));
+  const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j, i2 = Math.min(gw - 1, i + 1), j2 = Math.min(gh - 1, j + 1);
+  const b = (g[j * gw + i] * (1 - fx) + g[j * gw + i2] * fx) * (1 - fy) + (g[j2 * gw + i] * (1 - fx) + g[j2 * gw + i2] * fx) * fy;
+  return LITHO_TMIN + (1 - b) * (LITHO_TMAX - LITHO_TMIN);
 };
 
 const rng = (seed: number) => { let s = (seed * 2654435761) >>> 0 || 1; return () => ((s = (s ^ (s << 13)) >>> 0, s = (s ^ (s >>> 17)) >>> 0, s = (s ^ (s << 5)) >>> 0) / 4294967296); };
@@ -65,9 +80,9 @@ export function profileR(s: LampSpec, u: number) {
 
 /** Schirm als geschlossener Mantel (außen/innen, oben und unten offen). */
 function shellMesh(w: ManifoldToplevel, s: LampSpec): Manifold {
-  const facet = s.surface === 'facetten';
-  const nt = facet ? Math.max(5, Math.round(s.n)) : s.surface === 'falten' ? Math.max(6, Math.round(s.n)) * 2 : s.surface === 'spirale' ? Math.max(96, Math.round(s.n) * 10) : 128;
-  const nz = facet ? Math.max(2, Math.round(s.rows)) : s.surface === 'falten' ? Math.max(2, Math.round(s.rows)) * 2 : s.surface === 'welle' ? Math.max(40, Math.round(s.rows) * 10) : 60;
+  const facet = s.surface === 'facetten', litho = s.surface === 'litho';
+  const nt = litho ? Math.min(1800, Math.max(128, Math.round((Math.PI * Math.max(s.db, s.dt)) / 0.5))) : facet ? Math.max(5, Math.round(s.n)) : s.surface === 'falten' ? Math.max(6, Math.round(s.n)) * 2 : s.surface === 'spirale' ? Math.max(96, Math.round(s.n) * 10) : 128;
+  const nz = litho ? Math.min(900, Math.max(60, Math.round(s.h / 0.5))) : facet ? Math.max(2, Math.round(s.rows)) : s.surface === 'falten' ? Math.max(2, Math.round(s.rows)) * 2 : s.surface === 'welle' ? Math.max(40, Math.round(s.rows) * 10) : 60;
   const R = rng(s.seed);
   const jit: number[] = [];
   for (let i = 0; i < (nz + 1) * nt; i++) jit.push(R() * 2 - 1);
@@ -87,7 +102,9 @@ function shellMesh(w: ManifoldToplevel, s: LampSpec): Manifold {
   const ring = (iz: number, inner: boolean) => {
     const z = (iz / nz) * s.h;
     for (let it = 0; it < nt; it++) {
-      const th = (it / nt) * Math.PI * 2, ro = rOut(iz, it), r = inner ? ro - s.wall : ro;
+      const th = (it / nt) * Math.PI * 2, ro = rOut(iz, it);
+      let r = inner ? ro - s.wall : ro;
+      if (inner && litho) r = ro - (z < LITHO_RIM || z > s.h - LITHO_RIM ? LITHO_TMAX : lithoT(it / nt, 1 - (z - LITHO_RIM) / Math.max(1, s.h - 2 * LITHO_RIM)));
       pos.push(r * Math.cos(th), r * Math.sin(th), z);
     }
   };
@@ -271,6 +288,13 @@ export function buildLamp(w: ManifoldToplevel, s: LampSpec): LampParts {
     cap = cap.translate([0, 0, s.h]);
     bulbZ = s.h - (def.sockH || 10) - bulbL / 2;
     if (def.volt === 230) warn.push('Hängelampe an 230 V: Fassung mit Zugentlastung/Gewindering verwenden, Anschluss nur durch eine Elektrofachkraft.');
+  } else if (def.id === 'kit001' && s.surface !== 'pilz') {
+    // Bambu Lab LED Lamp Kit 001: Sockelrohr mit Aufnahmering, LED-Einheit wird von unten eingedreht (keine Bodenplatte)
+    const dIn = 2 * (rBot - s.wall);
+    const lb = lightBase(w, 'kit001', 2 * rBot, dIn);
+    base = lb.base; shadeZ = lb.top; bulbZ = lb.lightZ;
+    if (rBot < 38) warn.push(`Kit 001: Schirm unten nur Ø ${Math.round(2 * rBot)} mm – der Aufnahmering braucht außen Ø 70 mm; der Sockel wird breiter als der Schirm.`);
+    warn.push('Kit 001: Ring-Maße nachgemessen (Ø 70/60 mm, 4 Rastnasen) – den Sockel zuerst einzeln drucken und die LED-Einheit probehalber eindrehen.');
   } else {
     const rb = Math.max(rBot + 8, s.kind === 'night' ? 40 : 50), hb = s.baseH;
     const bodyM = w.Manifold.cylinder(hb, rb, rb - 3, 128);

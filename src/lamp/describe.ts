@@ -8,7 +8,7 @@ const len = (v: string, unit?: string) => (unit && /^cm/i.test(unit) ? num(v) * 
 const SURF: [RegExp, Surface][] = [
   [/spiral|verdreht|twist|gedreht/, 'spirale'], [/voronoi|zellen|organisch/, 'voronoi'], [/wabe|hex|sechseck|loch/, 'waben'],
   [/falt|plissee|origami|papier/, 'falten'], [/low.?poly|facett|kristall|diamant/, 'facetten'], [/well|ripple|riffel/, 'welle'],
-  [/mond|moon|krater/, 'mond'], [/pilz|fliegenpilz|toadstool|mushroom/, 'pilz'], [/glatt|schlicht|einfach/, 'glatt'],
+  [/litho|lithophan|foto|photo|bild/, 'litho'], [/mond|moon|krater/, 'mond'], [/pilz|fliegenpilz|toadstool|mushroom/, 'pilz'], [/glatt|schlicht|einfach/, 'glatt'],
 ];
 const PROF: [RegExp, Profile][] = [
   [/kugel|ball|globe/, 'kugel'], [/glocke|bell/, 'glocke'], [/trichter|nach oben breit|oben breit/, 'trichter'],
@@ -18,7 +18,7 @@ const LIGHT: [RegExp, string, string?][] = [
   [/gu.?10/, 'gu10'], [/gu.?5[.,]?3|mr.?16/, 'gu53'], [/gy.?6[.,]?35/, 'gy635'], [/\bg4\b/, 'g4'], [/\bg9\b/, 'g9'], [/\be.?14\b/, 'e14'], [/\be.?27\b/, 'e27'],
   [/\be.?10\b/, 'e10'], [/gx.?53/, 'gx53'], [/\bb.?22\b/, 'b22'], [/\bb.?15\b/, 'b15'], [/g23/, 'g23'], [/r7s/, 'r7s'],
   [/filament.?led|led.?filament|leuchtfaden|flexibl/, 'strip'], [/streifen|stripe|strip/, 'strip'], [/ws.?2812.?ring|led.?ring|neopixel.?ring/, 'ring'],
-  [/teelicht|batterie/, 'tea'], [/\bcob\b/, 'cob'], [/\bsmd\b/, 'smd'], [/eigene fassung|meine fassung|keramik/, 'custom'],
+  [/kit.?001|mh.?001|lamp.?kit|bambu.?kit/, 'kit001'], [/teelicht|batterie/, 'tea'], [/\bcob\b/, 'cob'], [/\bsmd\b/, 'smd'], [/eigene fassung|meine fassung|keramik/, 'custom'],
 ];
 const MATS: [RegExp, string][] = [[/petg/, 'petg'], [/\basa\b/, 'asa'], [/\babs\b/, 'abs'], [/\bpc\b|polycarb/, 'pc'], [/silk/, 'pla-silk'], [/\bpla\b/, 'pla']];
 
@@ -68,4 +68,5 @@ export const LAMP_EXAMPLES = [
   'Pilz 22 cm GU10 Magnet',
   'Tischlampe Low-Poly Kegel 25 cm E14 12 Facetten',
   'Tischlampe Wellen Zylinder 15 cm LED-Streifen',
+  'Lithophane Zylinder 12 cm Kit 001',
 ];

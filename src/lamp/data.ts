@@ -96,6 +96,11 @@ export const LIGHTS: LightDef[] = [
   { id: 'tea', name: 'LED-Teelicht (Batterie)', icon: '🕯️', group: 'Niedervolt', volt: 3, sockD: 38, sockH: 18, sockIn: 18,
     bulbs: [{ id: 'tl', name: 'Teelicht CR2032, flackernd', d: 16, l: 20, watt: 0.1, temp: 28 }],
     tip: 'Ohne Kabel und praktisch ohne Wärme – sicherste Variante, auch für Kinder.' },
+  // Bambu Lab LED Lamp Kit 001 (MH001): runde LED-Einheit, USB-C, wird von unten in einen Aufnahmering gedreht.
+  // Ringmaße nachgemessen an einem Kit-kompatiblen Schirm: außen Ø 70, Bohrung Ø 60, 4 Rastnasen – siehe src/litho/core.ts kitRing().
+  { id: 'kit001', name: 'Bambu Lab LED Lamp Kit 001 (USB-C, Drehverschluss)', icon: '🔆', group: 'Niedervolt', volt: 5, sockD: 60, sockH: 15, sockIn: 0,
+    bulbs: [{ id: 'kit', name: 'LED-Einheit Kit 001', d: 58, l: 22, watt: 3, temp: 40 }],
+    tip: 'Fertige LED-Einheit mit USB-C von Bambu Lab, viele MakerWorld-Schirme passen darauf. Der Schirm bekommt unten den Aufnahmering (Ø 70/60 mm) – vor dem großen Druck den Ring einzeln testen.' },
   // Bambu Lab „Ring LED Magnetic Control Switch Light“ (KC002/003/004/011/014): Ø 18 × 6,5 mm, 12 LEDs, 3 V, CR1632, Magnetschalter 1 cm
   { id: 'bambu-ring', name: 'Bambu Lab Ring-LED (Magnetschalter, Knopfzelle)', icon: '🧲', group: 'Niedervolt', volt: 3, sockD: 18.4, sockH: 6.7, sockIn: 6.7,
     bulbs: [

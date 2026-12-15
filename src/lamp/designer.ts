@@ -19,7 +19,18 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 
 interface Out { name: string; mesh: IndexedMesh; vol: number; size: number[] }
 
+import { brightness } from '../generator/image3d';
+import { sampleImage } from '../generator/sample';
+import { setLithoImage, hasLithoImage } from './shades';
+
+/** Foto als Helligkeitsraster für den Lithophane-Schirm übernehmen (ca. 900 Punkte breit). */
+function useLithoPhoto(src: ImageBitmap | HTMLCanvasElement) {
+  const gw = 900, gh = Math.max(60, Math.round((900 * src.height) / src.width));
+  setLithoImage({ g: brightness(src, gw, gh), gw, gh });
+}
+
 export function mountLampDesigner(root: HTMLElement) {
+  let lithoName = '';
   let s: LampSpec = { ...DEFAULT_SPEC, material: store.materialId ?? DEFAULT_SPEC.material };
   let text = LAMP_EXAMPLES[0];
   let understood: string[] = [], unknown: string[] = [];
@@ -49,6 +60,7 @@ export function mountLampDesigner(root: HTMLElement) {
 
   async function build() {
     const my = ++seq;
+    if (s.surface === 'litho' && !hasLithoImage()) { useLithoPhoto(sampleImage('photo')); lithoName = 'Beispielbild'; }
     q('#d-busy').hidden = false;
     await new Promise((r) => setTimeout(r, 20));
     const w = await manifold();
@@ -156,6 +168,8 @@ export function mountLampDesigner(root: HTMLElement) {
       <label class="inline"><b>Art</b><select id="d-kind">${KINDS.map((k) => `<option value="${k.id}" ${k.id === s.kind ? 'selected' : ''}>${k.name}</option>`).join('')}</select></label>
       <div class="chips">${SURFACES.map((x) => `<button class="chip ${x.id === sf ? 'on' : ''}" data-sf="${x.id}">${x.icon} ${x.name}</button>`).join('')}</div>
       <p class="muted">${esc(SURFACES.find((x) => x.id === sf)!.tip)}</p>
+      ${sf === 'litho' ? `<div class="btnrow"><label class="btn">📷 Foto wählen<input type="file" id="d-photo" accept="image/*" hidden></label><button class="btn" id="d-psample">🧪 Beispielbild</button></div>
+        <p class="muted">${lithoName ? 'Foto: ' + esc(lithoName) : 'Noch kein Foto – Beispielbild wird verwendet.'} Breites Panorama (ca. 3:1) passt am besten. Mehr Formen (Würfel aus 4 Platten, Kugel, Herz, Leuchtrahmen) im Menüpunkt <a href="#litho">Lithophane-Maker</a>.</p>` : ''}
       ${sf === 'mond' || sf === 'pilz' ? '' : `<label class="inline"><b>Form</b><select id="d-prof">${PROFILES.map((x) => `<option value="${x.id}" ${x.id === s.profile ? 'selected' : ''}>${x.name}</option>`).join('')}</select></label>`}
       ${range('h', sf === 'pilz' ? 'Gesamthöhe' : 'Höhe Schirm', 60, 320, 1)}
       ${range('db', sf === 'mond' || sf === 'pilz' ? 'Ø Kugel/Hut' : 'Ø unten', 50, 280, 1)}
@@ -180,6 +194,10 @@ export function mountLampDesigner(root: HTMLElement) {
     q<HTMLInputElement>('#d-text').onkeydown = (e) => { if (e.key === 'Enter') q('#d-go').click(); };
     P.querySelectorAll<HTMLButtonElement>('[data-ex]').forEach((b) => (b.onclick = () => { q<HTMLInputElement>('#d-text').value = b.dataset.ex!; q('#d-go').click(); }));
     P.querySelectorAll<HTMLButtonElement>('[data-sf]').forEach((b) => (b.onclick = () => { s.surface = b.dataset.sf as LampSpec['surface']; if (s.surface === 'mond') s.wall = Math.max(s.wall, 2); rebuild(); }));
+    const ph = root.querySelector<HTMLInputElement>('#d-photo');
+    if (ph) ph.onchange = async () => { const f = ph.files?.[0]; if (!f) return; useLithoPhoto(await createImageBitmap(f)); lithoName = f.name; rebuild(); };
+    const ps = root.querySelector<HTMLButtonElement>('#d-psample');
+    if (ps) ps.onclick = () => { useLithoPhoto(sampleImage('photo')); lithoName = 'Beispielbild'; rebuild(); };
     P.querySelectorAll<HTMLInputElement>('[data-r]').forEach((el) => (el.oninput = () => { q<HTMLInputElement>(`[data-v="${el.dataset.r}"]`).value = el.value; }, el.onchange = () => { (s as unknown as Record<string, number>)[el.dataset.r!] = +el.value; rebuild(); }));
     P.querySelectorAll<HTMLInputElement>('[data-v]').forEach((el) => (el.onchange = () => { (s as unknown as Record<string, number>)[el.dataset.v!] = Math.min(+el.max, Math.max(+el.min, +el.value)); rebuild(); }));
     const sel = (id: string, f: (v: string) => void) => { const e = root.querySelector<HTMLSelectElement>(id); if (e) e.onchange = () => { f(e.value); rebuild(); }; };
