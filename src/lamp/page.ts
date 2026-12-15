@@ -895,9 +895,11 @@ export function mountLamp(root: HTMLElement) {
             bc.push(w.Manifold.cylinder(didHollow ? 8 : 4, r - 3, r - 3, 72).translate([l.pos[0], l.pos[1], z0 + h - 0.2]));
             continue;
           }
-          const r = l.dims.sockD / 2 + 0.5, top = l.pos[2], rw = Math.max(5, l.dims.sockD / 2 - 5);
+          const ringLike = /ring|smd/.test(l.def.id);
+          const r = l.dims.sockD / 2 + 0.5, top = l.pos[2], rw = ringLike ? Math.max(5, l.dims.sockD / 2 - 5) : Math.max(5, l.dims.bulbD / 2 + 1);
           bc.push(w.Manifold.cylinder(l.dims.sockH + 22, r, r, 96).translate([l.pos[0], l.pos[1], top + 1 - l.dims.sockH - 22]));
-          bc.push(w.Manifold.cylinder(plate.t + 12, rw, rw, 96).translate([l.pos[0], l.pos[1], top]));
+          // Fenster bzw. Platz für die Lampe nach oben (Glühlampenform ragt in die Figur)
+          bc.push(w.Manifold.cylinder(Math.max(plate.t + 12, ringLike ? 0 : l.dims.bulbL + 2), rw, rw, 96).translate([l.pos[0], l.pos[1], top]));
         }
         M = M.subtract(w.Manifold.union(bc));
         notes.push(baseLights.some((l) => l.def.id === 'bambu-ring') && !plateOn ? 'Bambu-Ring-LED: Tasche Ø 18,4 mm unten im Fuß, von unten eindrücken (Absatz hält ihn), Lichtfenster nach oben. Schalten mit dem Magneten von unten (ca. 1 cm), zum Batteriewechsel herausziehen.' : 'LED-Ring sitzt in einer Tasche unter der Sockeldecke (von unten mit Heißkleber fixieren); darüber ein Lichtfenster in die Figur.');
@@ -1005,7 +1007,7 @@ export function mountLamp(root: HTMLElement) {
       <div class="issue warn"><b>⚠ Sicherheitshinweis:</b> ${SAFETY}</div>
       ${msg ? `<div class="issue ${msgLevel}">${esc(msg)}</div>` : ''}
       <h4>1 · Leuchtmittel</h4>
-      <label class="inline"><b>Art</b><select id="l-type">${groups.map((g) => `<optgroup label="${g}">${LIGHTS.filter((l) => l.group === g).map((l) => `<option value="${l.id}" ${l.id === lightDef.id ? 'selected' : ''}>${l.icon} ${l.name}</option>`).join('')}</optgroup>`).join('')}</select></label>
+      ${lights.length || strips.length ? '<p class="muted">Wechsel hier tauscht die ganze Beleuchtung: neu bestücken und Lampe sofort neu erzeugen.</p>' : ''}<label class="inline"><b>Art</b><select id="l-type">${groups.map((g) => `<optgroup label="${g}">${LIGHTS.filter((l) => l.group === g).map((l) => `<option value="${l.id}" ${l.id === lightDef.id ? 'selected' : ''}>${l.icon} ${l.name}</option>`).join('')}</optgroup>`).join('')}</select></label>
       ${isStrip ? '' : `<label class="inline"><b>Leuchtmittel</b><select id="l-bulb">${lightDef.bulbs.map((b) => `<option value="${b.id}" ${b.id === bulbId ? 'selected' : ''}>${b.name}</option>`).join('')}</select></label>`}
       <p class="muted">${esc(lightDef.tip)}${isStrip ? '' : ` Fassung/Modul Ø ${lightDef.sockD} × ${lightDef.sockH} mm (Richtwert).`}</p>
       ${isStrip ? `<label class="inline"><b>Streifentyp</b><select id="l-stype">${STRIP_TYPES.map((t) => `<option value="${t.id}" ${t.id === sType.id ? 'selected' : ''}>${t.name}</option>`).join('')}</select></label>
@@ -1096,8 +1098,8 @@ export function mountLamp(root: HTMLElement) {
       <button class="btn primary" id="l-build">Lampe erzeugen</button>
       ${result ? '<p class="muted">Fertig – oben als 3MF herunterladen (Figur und Bodenplatte als getrennte Teile). Fassungen, Leuchtmittel und Elektronik werden nicht gedruckt, sie zeigen nur die Lage.</p>' : '<p class="muted">Schneidet Fassungen, Platz für die Leuchtmittel, Kabelkanäle, LED-Nuten und Schalter aus und setzt die Bodenplatte ein.</p>'}`;
 
-    q<HTMLSelectElement>('#l-type').onchange = (e) => { lightDef = LIGHTS.find((l) => l.id === (e.target as HTMLSelectElement).value)!; userPickedStrip = !!lightDef.strip && !lightDef.column; userPickedType = true; bulbId = lightDef.bulbs[0]?.id ?? ''; mode = null; pendingA = null; panel(); };
-    const bs = root.querySelector<HTMLSelectElement>('#l-bulb'); if (bs) bs.onchange = () => (bulbId = bs.value);
+    q<HTMLSelectElement>('#l-type').onchange = (e) => { lightDef = LIGHTS.find((l) => l.id === (e.target as HTMLSelectElement).value)!; userPickedStrip = !!lightDef.strip && !lightDef.column; userPickedType = true; if (lights.length || strips.length) { swapLighting(); return; } bulbId = lightDef.bulbs[0]?.id ?? ''; mode = null; pendingA = null; panel(); };
+    const bs = root.querySelector<HTMLSelectElement>('#l-bulb'); if (bs) bs.onchange = () => { bulbId = bs.value; if (lights.length || strips.length) swapLighting(); };
     q('#l-place').onclick = () => { if (mode === 'strip' && pendingA) { mode = null; pendingA = null; say('LED-Verlauf fertig.'); showModel(); panel(); return; } mode = lightDef.strip && !lightDef.column ? 'strip' : 'light'; pendingA = null; say(lightDef.strip && !lightDef.column ? 'Auf den Anfang des LED-Streifens klicken.' : 'Auf die Stelle klicken, an der die Fassung sitzen soll – das Licht zeigt von der Fläche weg.'); panel(); };
     P.querySelectorAll<HTMLSelectElement>('[data-ldef]').forEach((x) => (x.onchange = () => {
       const l = lights.find((y) => y.id === +x.dataset.ldef!)!, d = LIGHTS.find((y) => y.id === x.value)!, b = d.bulbs[0];
@@ -1120,12 +1122,12 @@ export function mountLamp(root: HTMLElement) {
     P.querySelectorAll<HTMLButtonElement>('[data-del]').forEach((b) => (b.onclick = () => { lights = lights.filter((l) => l.id !== +b.dataset.del!); result = null; showModel(); panel(); }));
     P.querySelectorAll<HTMLButtonElement>('[data-sdel]').forEach((b) => (b.onclick = () => { strips = strips.filter((l) => l.id !== +b.dataset.sdel!); result = null; showModel(); panel(); }));
     const ck = root.querySelector<HTMLButtonElement>('#l-check'); if (ck) ck.onclick = () => check();
-    const st = root.querySelector<HTMLSelectElement>('#l-stype'); if (st) st.onchange = () => { sType = STRIP_TYPES.find((t) => t.id === st.value)!; sWidth = sType.width; if (!sType.volts.includes(sVolt)) sVolt = sType.volts[sType.volts.length > 1 ? 1 : 0]; panel(); };
+    const st = root.querySelector<HTMLSelectElement>('#l-stype'); if (st) st.onchange = () => { sType = STRIP_TYPES.find((t) => t.id === st.value)!; sWidth = sType.width; if (!sType.volts.includes(sVolt)) sVolt = sType.volts[sType.volts.length > 1 ? 1 : 0]; if (strips.length) { swapLighting(); return; } panel(); };
     for (const [id, set] of [['#l-gplay', (v: number) => (gGap = Math.max(2, v))], ['#l-gh', (v: number) => (gH = Math.max(0.5, v))], ['#l-glip', (v: number) => (gLip = Math.max(0, v))]] as [string, (v: number) => void][]) { const el = root.querySelector<HTMLInputElement>(id); if (el) el.onchange = () => { set(+el.value); result = null; panel(); }; }
     const ga = root.querySelector<HTMLAnchorElement>('#l-gauto'); if (ga) ga.onclick = (e) => { e.preventDefault(); gGap = null; result = null; panel(); };
     const ssd = root.querySelector<HTMLSelectElement>('#l-sside'); if (ssd) ssd.onchange = () => { sSide = ssd.value as 'belly' | 'back'; };
     const swd = root.querySelector<HTMLSelectElement>('#l-swd'); if (swd) swd.onchange = () => { sWidth = +swd.value; for (const x of strips) x.wd = sWidth; result = null; ghosts(); panel(); };
-    const sv = root.querySelector<HTMLSelectElement>('#l-svolt'); if (sv) sv.onchange = () => { sVolt = +sv.value as Volt; panel(); };
+    const sv = root.querySelector<HTMLSelectElement>('#l-svolt'); if (sv) sv.onchange = () => { sVolt = +sv.value as Volt; if (strips.length) { swapLighting(); return; } panel(); };
     const si = root.querySelector<HTMLSelectElement>('#l-sin'); if (si) si.onchange = () => { sMode = si.value as StripMode; panel(); };
     const au = root.querySelector<HTMLButtonElement>('#l-auto'); if (au) au.onclick = () => autoPlace();
     const af = root.querySelector<HTMLButtonElement>('#l-fill'); if (af) af.onclick = () => autoFill();
@@ -1307,6 +1309,15 @@ export function mountLamp(root: HTMLElement) {
     if (len > 0 && len < 30) { strips = []; shaftAt = null; len = 0; }
     return len;
   }
+  /** Leuchtmittel gewechselt, obwohl schon bestückt: neu bestücken (Live-Vorschau) und gleich neu erzeugen. */
+  async function swapLighting() {
+    if (!store.model) return;
+    userPickedType = true;
+    await autoFill();
+    const fill = msg.replace(/^Automatisch bestückt: /, '').split(' · ')[0];
+    await build();
+    if (msgLevel !== 'error') { say(`Beleuchtung gewechselt: ${fill}. ${msg}`, msgLevel); panel(); }
+  }
   async function autoFill() {
     if (!store.model) return;
     await busy('Bestücke automatisch …');
@@ -1339,13 +1350,15 @@ export function mountLamp(root: HTMLElement) {
       done.push(`${lightDef.name.replace(/ \(.*\)/, '')} im größten Innenraum`);
     } else {
       miss.push(`${lightDef.name.replace(/ \(.*\)/, '')} passt nicht hinein: ${msg.replace(/^Kein Platz für [^:]*: /, '').replace(/\. Figur größer.*$/, '')}`);
-      for (const id of ['ring', 'column']) {
+      // deine Wahl gilt: passt sie innen nicht, kommt sie in den Sockel (leuchtet von unten hinein) – kein Ausweichen auf Streifen
+      if (userPickedType) { wantBase = true; }
+      else for (const id of ['ring', 'column']) {
         if (id === lightDef.id) continue;
         lightDef = LIGHTS.find((l) => l.id === id)!; bulbId = id === 'column' ? 'c5' : lightDef.bulbs[0].id;
         if (await autoPlace()) { done.push(`stattdessen ${lightDef.name.replace(/ \(.*\)/, '')} im größten Innenraum`); break; }
       }
       lightDef = chosen; bulbId = chosenBulb;
-      if (!lights.length) { const ft = STRIP_TYPES[0], fv: Volt = 5; const len = await autoStrip(ft, fv, 'wall', ft.width, sSide); if (len > 0) done.push(`stattdessen ${ft.name} ${fv} V innen ${sSide === 'belly' ? 'an der Bauchseite' : 'am Rücken'} (${fmt(len / 10)} cm), Einführschacht von unten`); else wantBase = true; }
+      if (!lights.length && !wantBase) { const ft = STRIP_TYPES[0], fv: Volt = 5; const len = await autoStrip(ft, fv, 'wall', ft.width, sSide); if (len > 0) done.push(`stattdessen ${ft.name} ${fv} V innen ${sSide === 'belly' ? 'an der Bauchseite' : 'am Rücken'} (${fmt(len / 10)} cm), Einführschacht von unten`); else wantBase = true; }
     }
     if (wantBase) floorMode = 'plinth';
     if (bambu) {
@@ -1371,12 +1384,13 @@ export function mountLamp(root: HTMLElement) {
       // Ring so groß wie der Sockel-Hohlraum erlaubt
       const xs = footPoly.polys.flat().map((q) => q[0]), ys = footPoly.polys.flat().map((q) => q[1]);
       const inner = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) + 2 * plinthMargin - 2 * plate.wall - 8;
-      const rdef = LIGHTS.find((d) => d.id === 'ring')!;
+      const own = userPickedType && !chosen.strip && !chosen.column;
+      const rdef = own ? chosen : LIGHTS.find((d) => d.id === 'ring')!;
       const bulbs = [...rdef.bulbs].sort((a, b) => b.d - a.d);
-      const bulb = bulbs.find((b) => b.d <= inner) ?? bulbs[bulbs.length - 1];
+      const bulb = own ? (rdef.bulbs.find((b) => b.id === chosenBulb) ?? rdef.bulbs[0]) : bulbs.find((b) => b.d <= inner) ?? bulbs[bulbs.length - 1];
       const cx = (Math.max(...xs) + Math.min(...xs)) / 2 + plinthOff[0], cy = (Math.max(...ys) + Math.min(...ys)) / 2 + plinthOff[1];
       lights.push({ id: nextId++, def: rdef, bulb, pos: [cx, cy, floorZ() + plate.t + plate.cavity], n: [0, 0, 1], sink: rdef.sockIn, cut: false, cable: false, base: true, dims: { sockD: Math.max(rdef.sockD, bulb.d), sockH: rdef.sockH, bulbD: bulb.d, bulbL: bulb.l, colD: 20, colH: 60 } });
-      done.unshift(`${slim ? 'Schlanke, stehende Figur → ' : ''}LED-Ring ${bulb.name} im Sockel, leuchtet von unten durch ein Lichtfenster in die Figur (lichtdurchlässiges Filament empfohlen)`);
+      done.unshift(`${slim && !own ? 'Schlanke, stehende Figur → ' : ''}${own ? rdef.name.replace(/ \(.*\)/, '') : 'LED-Ring'} ${bulb.name} im Sockel, leuchtet von unten durch ein Lichtfenster in die Figur (lichtdurchlässiges Filament empfohlen)`);
     }
     done.push(pl && wantBase ? 'Sockel unter der Figur (Platz für LED-Ring, ESP32 und Buchse)' : pl ? (ratio != null && ratio < 0.12 ? 'Sockel unter der Figur (sie liegt nur mit kleinen Flächen auf)' : `Sockel unter der Figur (im Fuß nur ${fmt(room, 0)} mm² zusammenhängender Platz, nötig ca. ${FLOOR_ROOM_MIN})`) : 'Bodenplatte im Fuß der Figur');
     const v = voltOf() ?? sVolt;
