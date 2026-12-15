@@ -86,6 +86,8 @@ export function mountLamp(root: HTMLElement) {
   let measLines: Float32Array | null = null;
   let userPickedStrip = false, userPickedType = false, glowOn = false, glowMat: 'natural' | 'white' | 'clear' | 'opaque' = 'natural';
   let gGap: number | null = null, gH = 1.5, gLip = 1.0;
+  /** Einführöffnung unten (zwischen den Beinen/unter dem Rock): an, Wunschgröße (0 = so groß wie es passt). */
+  let openOn = true, openW = 0, openL = 0;
   /** Innenabstand der L-Leisten: frei einstellbar, sonst Streifenbreite + 0,3 mm */
   const gapFor = (wd: number) => gGap ?? wd + 0.3;
   let sType: StripType = STRIP_TYPES[0], sVolt: Volt = 12, sMode: StripMode = 'wall', sWidth = STRIP_TYPES[0].width, sSide: 'belly' | 'back' = 'belly';
@@ -328,10 +330,11 @@ export function mountLamp(root: HTMLElement) {
   }
   /** Einführkanal: von der Hohlraum-Decke (zTop) im weichen Bogen bis innen an den Streifen, tangential in Streifenrichtung.
    *  Breite = Streifenbreite; der Streifen biegt sich dabei nur über die flache Seite (leichte Richtung). */
-  function shaftCurve(w: ManifoldToplevel, zTop: number) {
+  function shaftCurve(w: ManifoldToplevel, zTop: number, start?: [number, number]) {
     const sh = shaftInfo(); if (!sh) return null;
     const { E, tE } = sh;
     let th = [tE[0], tE[1]]; const hl = Math.hypot(th[0], th[1]); th = hl > 0.15 ? [th[0] / hl, th[1] / hl] : [1, 0];
+    if (start) { const dx = E[0] - start[0], dy = E[1] - start[1], dl = Math.hypot(dx, dy); if (dl > 2) th = [dx / dl, dy / dl]; }
     const rise = E[2] - zTop; if (rise < 3) return null;
     // Startpunkt hinter dem Streifen-Anfang, aber noch über dem Hohlraum (sonst stünde das Rohr außen)
     let room: Manifold | null = null;
@@ -340,7 +343,8 @@ export function mountLamp(root: HTMLElement) {
     const inside = (x: number, y: number) => !room || !room.intersect(w.Manifold.cube([0.4, 0.4, 3], true).translate([x, y, 0.5])).isEmpty();
     let R = 0;
     const rMax = room ? Math.max(14, rise * 0.8) : 12;
-    for (const r of [Math.min(35, rMax), 24, 18, 14, 10, 6, 0]) if (r <= rMax && inside(E[0] - th[0] * r, E[1] - th[1] * r)) { R = r; break; }
+    if (start) R = Math.hypot(E[0] - start[0], E[1] - start[1]);
+    else for (const r of [Math.min(35, rMax), 24, 18, 14, 10, 6, 0]) if (r <= rMax && inside(E[0] - th[0] * r, E[1] - th[1] * r)) { R = r; break; }
     const P0: V3 = [E[0] - th[0] * R, E[1] - th[1] * R, zTop];
     const k = Math.max(5, Math.hypot(R, rise) * 0.42);
     const P1: V3 = [P0[0], P0[1], P0[2] + k], P2: V3 = [E[0] - tE[0] * k, E[1] - tE[1] * k, E[2] - tE[2] * k];
@@ -360,6 +364,82 @@ export function mountLamp(root: HTMLElement) {
     const tl = tans[tans.length - 2], uE = [bAx[1] * tl[2] - bAx[2] * tl[1], bAx[2] * tl[0] - bAx[0] * tl[2], bAx[0] * tl[1] - bAx[1] * tl[0]];
     const sg = uE[0] * sh.nE[0] + uE[1] * sh.nE[1] + uE[2] * sh.nE[2] >= 0 ? 1 : -1;
     return { pts, tans, b: bAx, s: sg, P0, E, wd: sh.wd, R, far: sh.far };
+  }
+  /** Einführöffnung: großes Rechteck senkrecht von unten durch Sockeldecke und Unterseite der Figur in deren Hohlraum –
+   *  dort, wo die Figur unten verdeckt ist (zwischen den Beinen, unter dem Rock). Außenflächen der Figur bleiben unberührt:
+   *  jede Stelle muss von unten zuerst auf eine Unterseite treffen, dahinter muss Hohlraum sein. */
+  let openCache: { key: string; v: ReturnType<typeof planOpeningRaw> } | null = null;
+  function planOpening(w: ManifoldToplevel) {
+    if (!openOn || !strips.length || !plinthExpected() || !footPoly || !hollow) return null;
+    const sh = shaftInfo(); if (!sh) return null;
+    const key = [sh.x, sh.y, openW, openL, plinthMargin, plinthOff, HOLLOW_WALL, plate.wall, sh.wd, workFor?.positions.length].join('|');
+    if (openCache?.key === key) return openCache.v;
+    const v = planOpeningRaw(w, sh);
+    openCache = { key, v };
+    return v;
+  }
+  function planOpeningRaw(w: ManifoldToplevel, sh: NonNullable<ReturnType<typeof shaftInfo>>) {
+    const m = getWork(), sd = signedDistFn(m), bb = wbox(), zFig = bb.min[2], WALL = HOLLOW_WALL;
+    const room = new w.CrossSection(footPoly!.polys).offset(plinthMargin - plate.wall - 2, 'Round', 2, 24).translate(plinthOff);
+    const polys = room.toPolygons() as [number, number][][];
+    const inRoom = (x: number, y: number) => { let c = false; for (const P of polys) for (let i = 0, j = P.length - 1; i < P.length; j = i++) if ((P[i][1] > y) !== (P[j][1] > y) && x < ((P[j][0] - P[i][0]) * (y - P[i][1])) / (P[j][1] - P[i][1]) + P[i][0]) c = !c; return c; };
+    const st = 2, rb = room.bounds();
+    const x0 = rb.min[0], y0 = rb.min[1], nx = Math.max(1, Math.floor((rb.max[0] - x0) / st)), ny = Math.max(1, Math.floor((rb.max[1] - y0) / st));
+    const gx = (i: number) => x0 + (i + 0.5) * st, gy = (j: number) => y0 + (j + 0.5) * st;
+    // Zelle ok: im Sockel, von unten zuerst eine Unterseite (nicht höher als 30 mm über dem Sockel), dahinter Hohlraum
+    const hz = new Float32Array(nx * ny).fill(NaN);
+    for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+      const x = gx(i), y = gy(j);
+      if (!inRoom(x, y)) continue;
+      // von unten nach oben: dünne Lagen (Rocksaum, Stoff ≤ 3 mm) werden durchstoßen, dicke Teile ohne Hohlraum (Bein, Hand) sperren
+      let z = zFig - 1, found = NaN;
+      for (let k = 0; k < 4; k++) {
+        const h = rayHit(m, [x, y, z], [0, 0, 1], zFig + 35 - z);
+        if (!h || h.n[2] > -0.2) break;
+        if (sd([x, y, h.pos[2] + WALL + 2]) >= WALL + 0.3) { found = h.pos[2]; break; }
+        const ex = rayHit(m, [x, y, h.pos[2] + 0.05], [0, 0, 1], 10);
+        if (!ex || ex.pos[2] - h.pos[2] > 3) break;
+        z = ex.pos[2] + 0.05;
+      }
+      if (Number.isNaN(found)) continue;
+      hz[i * ny + j] = found;
+    }
+    const ok = (i: number, j: number) => !Number.isNaN(hz[i * ny + j]);
+    const S = new Int32Array((nx + 1) * (ny + 1));
+    for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) S[(i + 1) * (ny + 1) + j + 1] = (ok(i, j) ? 1 : 0) + S[i * (ny + 1) + j + 1] + S[(i + 1) * (ny + 1) + j] - S[i * (ny + 1) + j];
+    const full = (i: number, j: number, a: number, b: number) => S[(i + a) * (ny + 1) + j + b] - S[i * (ny + 1) + j + b] - S[(i + a) * (ny + 1) + j] + S[i * (ny + 1) + j] === a * b;
+    // Größen: Länge entlang der langen Figurachse, Breite quer; Wunschmaß oder so groß wie es passt (max. 40 × 28)
+    const alongX = bb.max[0] - bb.min[0] > bb.max[1] - bb.min[1];
+    const minW = Math.ceil(sh.wd + 4), wantW = openW || 28, wantL = openL || 40;
+    const sizes: [number, number][] = [];
+    for (let L = wantL; L >= 14; L -= 2) for (let W = Math.min(wantW, L); W >= minW; W -= 2) sizes.push([W, L]);
+    sizes.sort((p, q) => q[0] * q[1] - p[0] * p[1] || q[0] - p[0]);
+    for (const [W, L] of sizes) {
+      const a = Math.round((alongX ? L : W) / st), b = Math.round((alongX ? W : L) / st);
+      if (a > nx || b > ny) continue;
+      const cand: { i: number; j: number; d: number }[] = [];
+      // nur in der Nähe der gewählten Einführstelle (verschiebbar), nicht irgendwo unter dem Bauch
+      for (let i = 0; i + a <= nx; i++) for (let j = 0; j + b <= ny; j++) if (full(i, j, a, b)) { const d = Math.hypot(x0 + (i + a / 2) * st - sh.x, y0 + (j + b / 2) * st - sh.y); if (d <= 30) cand.push({ i, j, d }); }
+      cand.sort((p, q) => p.d - q.d);
+      for (const c of cand.slice(0, 12)) {
+        let top = -Infinity;
+        for (let i = c.i; i < c.i + a; i++) for (let j = c.j; j < c.j + b; j++) top = Math.max(top, hz[i * ny + j]);
+        top += WALL + 2;
+        let good = true;
+        for (let i = c.i; i < c.i + a && good; i++) for (let j = c.j; j < c.j + b; j++) if (sd([gx(i), gy(j), top]) < WALL * 0.6) { good = false; break; }
+        if (!good) continue;
+        const cx = x0 + (c.i + a / 2) * st, cy = y0 + (c.j + b / 2) * st, sx = a * st, sy = b * st;
+        return { cx, cy, sx, sy, top, W, L, fit: !openW && !openL ? W < wantW || L < wantL : false };
+      }
+    }
+    return null;
+  }
+  /** Startpunkt der Führung: auf der Figur-Unterseite knapp neben der Öffnung (gegenüber vom Streifen), damit die Leisten aufliegen. */
+  function openStart(op: { cx: number; cy: number; sx: number; sy: number }, E: V3): [number, number] {
+    let dx = E[0] - op.cx, dy = E[1] - op.cy; const l = Math.hypot(dx, dy);
+    if (l < 1) { dx = 0; dy = 1; } else { dx /= l; dy /= l; }
+    const t = Math.min(op.sx / 2 / Math.max(Math.abs(dx), 1e-6), op.sy / 2 / Math.max(Math.abs(dy), 1e-6));
+    return [op.cx - dx * (t + 3.5), op.cy - dy * (t + 3.5)];
   }
   /** Rechteck-Rohr entlang des Kanals (Breite W quer, Dicke T), als Kette konvexer Hüllen. */
   function tubeChain(w: ManifoldToplevel, c: { pts: V3[]; tans: V3[]; b: V3 }, W: number, T: number) { return rectChain(w, { ...c, s: 1 }, -W / 2, W / 2, -T / 2, T / 2); }
@@ -489,8 +569,11 @@ export function mountLamp(root: HTMLElement) {
       for (const s of strips) st.push(toIndexed(stripGhost(w, s)));
       const shaftG: IndexedMesh[] = [], usbG: IndexedMesh[] = [];
       if (strips.length && plateOn) {
-        const zt = floorZ() + plate.t + plate.cavity, cv = shaftCurve(w, zt);
-        if (cv) { shaftG.push(toIndexed(rectChain(w, cv, -gapFor(cv.wd) / 2, gapFor(cv.wd) / 2, 1 - gH, 1))); shaftG.push(toIndexed(w.Manifold.cube([gapFor(cv.wd), gH, zt - floorZ() - plate.t], true).rotate([0, 0, Math.atan2(cv.b[1], cv.b[0]) * 180 / Math.PI]).translate([cv.P0[0], cv.P0[1], (zt + floorZ() + plate.t) / 2]))); }
+        const zt = floorZ() + plate.t + plate.cavity, op = planOpening(w);
+        const cv = op ? shaftCurve(w, op.top - HOLLOW_WALL - 2, openStart(op, shaftInfo()!.E)) : shaftCurve(w, zt);
+        if (op) shaftG.push(toIndexed(w.Manifold.cube([op.sx, op.sy, op.top - zt + 2], true).translate([op.cx, op.cy, (op.top + zt - 2) / 2])));
+        if (cv && op) shaftG.push(toIndexed(rectChain(w, cv, -gapFor(cv.wd) / 2, gapFor(cv.wd) / 2, 1 - gH, 1)));
+        else if (cv) { shaftG.push(toIndexed(rectChain(w, cv, -gapFor(cv.wd) / 2, gapFor(cv.wd) / 2, 1 - gH, 1))); shaftG.push(toIndexed(w.Manifold.cube([gapFor(cv.wd), gH, zt - floorZ() - plate.t], true).rotate([0, 0, Math.atan2(cv.b[1], cv.b[0]) * 180 / Math.PI]).translate([cv.P0[0], cv.P0[1], (zt + floorZ() + plate.t) / 2]))); }
       }
       if (pendingA) st.push(toIndexed(w.Manifold.sphere(2, 16).translate(pendingA.pos)));
       const sb = switchBody(w) ?? (swAt && sw.id === 'touch' ? place(w.Manifold.cube([touchW, touchH, 1.6], true).translate([0, 0, -1.2 - 0.8]).add(w.Manifold.cube([6, 4, 1.2], true).translate([0, 0, -1.2 - 2.2])), swAt) : null);
@@ -818,7 +901,14 @@ export function mountLamp(root: HTMLElement) {
       // ein Rohr drumherum überbrückt Luft zwischen Figur und Boden (z. B. unter dem Rock)
       let shaftCut: Manifold | null = null, shaftDown: Manifold | null = null;
       const zTopCav = zFloor + (plateOn ? plate.t + plate.cavity : 0);
-      const cv = strips.length ? shaftCurve(w, zTopCav) : null;
+      const op = strips.length && plinthUsed && didHollow ? planOpening(w) : null;
+      const zSkin = op ? op.top - HOLLOW_WALL - 2 : 0;
+      const cv = strips.length ? (op ? shaftCurve(w, zSkin, openStart(op, shaftInfo()!.E)) : shaftCurve(w, zTopCav)) : null;
+      let openCut: Manifold | null = null;
+      if (op) {
+        openCut = w.Manifold.cube([op.sx, op.sy, op.top - (zFloor + plate.t + 1)], true).translate([op.cx, op.cy, (op.top + zFloor + plate.t + 1) / 2]);
+        notes.push(`Einführöffnung unten ${fmt(Math.min(op.sx, op.sy), 0)} × ${fmt(Math.max(op.sx, op.sy), 0)} mm durch Sockel und Figur-Unterseite in den Hohlraum (zwischen den Beinen/unter dem Rock, von außen verdeckt) – Bodenplatte ab, dann sieht man innen die Führung und schiebt den Streifen von unten ein.${op.fit ? ' Kleiner als 28 × 40 mm, weil die Figur dort nicht mehr Hohlraum hat.' : ''}`);
+      } else if (strips.length && plinthUsed && openOn && hollow && didHollow) notes.push('Keine große Einführöffnung gefunden (unten kein Hohlraum über dem Sockel) – nur der schmale Einführschacht. Mit „✋ Schacht verschieben“ an eine andere Stelle setzen.');
       if (cv) {
         // offene Führung: Rückwand + zwei L-Leisten (Höhe gH, Überstand gLip oben), zur LED-Seite offen
         const G = gapFor(cv.wd), rt = 1.2, lipT = 0.8, W = G, T = gH + lipT;
@@ -830,13 +920,13 @@ export function mountLamp(root: HTMLElement) {
         }
         shaftCut = rectChain(w, cv, -G / 2, G / 2, 1 - gH, 1.05);
         // senkrechtes Stück von der Kanal-Öffnung hinunter in den Hohlraum (erst nach der Bodenplatte schneiden)
-        const hDown = zTopCav - (zFloor + plate.t + 1);
+        const hDown = op ? 0 : zTopCav - (zFloor + plate.t + 1);
         if (hDown > 0) shaftDown = w.Manifold.cube([W, T + 1.5, hDown + 1], true).rotate([0, 0, Math.atan2(cv.b[1], cv.b[0]) * 180 / Math.PI]).translate([cv.P0[0], cv.P0[1], zFloor + plate.t + 1 + (hDown + 1) / 2]);
         if (cv.far > 12) notes.push(`Der Einführkanal liegt ${fmt(cv.far, 0)} mm neben dem Streifen – mit „✋ Schacht verschieben“ näher an den Streifen setzen.`);
         notes.push(`Einführung als offene L-Führung (${fmt(G, 1)} mm innen, ${fmt(gH, 1)} mm hoch, ${fmt(gLip, 1)} mm Überstand) im Bogen (Radius ca. ${fmt(Math.max(cv.R, 8), 0)} mm) bis in die Führung – Streifen mit der LED-Seite nach oben von unten einschieben.`);
       }
       // Rohre und Kanäle enden an der Hohlraum-Decke (sonst stehen sie im Hohlraum bzw. stören Halter und Platte)
-      const above = w.Manifold.cube([1e4, 1e4, 1e4], true).translate([0, 0, zFloor + (plateOn ? plate.t + plate.cavity - 0.5 : 0) + 5e3]);
+      const above = w.Manifold.cube([1e4, 1e4, 1e4], true).translate([0, 0, (op ? zSkin - 0.5 : zFloor + (plateOn ? plate.t + plate.cavity - 0.5 : 0)) + 5e3]);
       const postsU = posts.length ? w.Manifold.union(posts).intersect(above) : null;
       if (postsU) M = M.add(postsU);
       if (cables.length) cuts.push(w.Manifold.union(cables).intersect(above));
@@ -874,6 +964,7 @@ export function mountLamp(root: HTMLElement) {
         }
         M = r.model; plateM = r.plate; pw = r.warn ?? '';
         if (shaftDown) M = M.subtract(shaftDown);
+        if (openCut) M = M.subtract(openCut);
         if (usbOk && usbAt) {
           const uc = usbBody(w, false);
           M = M.subtract(uc); if (plateM) plateM = plateM.subtract(uc);
@@ -1035,7 +1126,9 @@ export function mountLamp(root: HTMLElement) {
           ${(l.check ?? []).map((c) => `<div class="issue ${l.level === 'error' && !c.startsWith('Fassung passt') ? 'error' : 'ok'}">${esc(c)}</div>`).join('')}
           ${l.id === sel ? editBlock(l) : `<button class="linkbtn" data-sel="${l.id}">✋ Verschieben, drehen, Maße, Messen …</button>`}
         </td><td><button class="btn" data-del="${l.id}" title="Entfernen">✕</button></td></tr>`).join('')}
-        ${strips.length && plateOn ? `<tr><td colspan="2">${pbtn('shaft', 'Einführschacht (von unten) verschieben …')}</td></tr>` : ''}
+        ${strips.length && plateOn ? `<tr><td colspan="2">${pbtn('shaft', 'Einführung (von unten) verschieben …')}
+          <label class="inline" title="Große Öffnung unten durch Sockel und Figur-Unterseite in den Hohlraum, an einer von außen verdeckten Stelle (zwischen den Beinen, unter dem Rock)"><input type="checkbox" id="l-open" ${openOn ? 'checked' : ''}> <b>Einführöffnung</b> Breite <input id="l-openw" type="number" min="0" max="60" step="2" value="${openW}" style="width:52px"> × Länge <input id="l-openl" type="number" min="0" max="80" step="2" value="${openL}" style="width:52px"> mm</label>
+          <p class="muted">0 = so groß wie möglich (bis 28 × 40 mm). Nur mit Sockel und ausgehöhlter Figur; die Außenseite der Figur bleibt unberührt.</p></td></tr>` : ''}
         ${strips.map((s) => `<tr><td><b>〰️ ${s.type.name}, ${s.volt} V</b> · ${s.mode === 'wall' ? 'innen an der Wand' : s.mode === 'chan' ? 'Kanal innen' : 'Nut außen'} · ${s.wd} mm · ${fmt(stripLen(s) / 10, 1)} cm, ca. ${fmt(sWatt(s), 1)} W${s.type.addr ? `, ${Math.round((stripLen(s) * s.type.ledsPerM) / 1000)} LEDs` : ''}</td><td><button class="btn" data-sdel="${s.id}">✕</button></td></tr>`).join('')}</table>` : ''}
       <div class="btnrow"><button class="btn" id="l-check" ${lights.length ? '' : 'disabled'}>Platz, Maßstab &amp; Druckraum prüfen</button></div>
       ${scaleHint ? `<div class="issue warn">${esc(scaleHint)}</div>` : ''}
@@ -1124,6 +1217,8 @@ export function mountLamp(root: HTMLElement) {
     const ck = root.querySelector<HTMLButtonElement>('#l-check'); if (ck) ck.onclick = () => check();
     const st = root.querySelector<HTMLSelectElement>('#l-stype'); if (st) st.onchange = () => { sType = STRIP_TYPES.find((t) => t.id === st.value)!; sWidth = sType.width; if (!sType.volts.includes(sVolt)) sVolt = sType.volts[sType.volts.length > 1 ? 1 : 0]; if (strips.length) { swapLighting(); return; } panel(); };
     for (const [id, set] of [['#l-gplay', (v: number) => (gGap = Math.max(2, v))], ['#l-gh', (v: number) => (gH = Math.max(0.5, v))], ['#l-glip', (v: number) => (gLip = Math.max(0, v))]] as [string, (v: number) => void][]) { const el = root.querySelector<HTMLInputElement>(id); if (el) el.onchange = () => { set(+el.value); result = null; panel(); }; }
+    const oo = root.querySelector<HTMLInputElement>('#l-open'); if (oo) oo.onchange = () => { openOn = oo.checked; result = null; panel(); };
+    for (const [id, set] of [['#l-openw', (v: number) => (openW = Math.max(0, v))], ['#l-openl', (v: number) => (openL = Math.max(0, v))]] as [string, (v: number) => void][]) { const el = root.querySelector<HTMLInputElement>(id); if (el) el.onchange = () => { set(+el.value || 0); result = null; panel(); }; }
     const ga = root.querySelector<HTMLAnchorElement>('#l-gauto'); if (ga) ga.onclick = (e) => { e.preventDefault(); gGap = null; result = null; panel(); };
     const ssd = root.querySelector<HTMLSelectElement>('#l-sside'); if (ssd) ssd.onchange = () => { sSide = ssd.value as 'belly' | 'back'; };
     const swd = root.querySelector<HTMLSelectElement>('#l-swd'); if (swd) swd.onchange = () => { sWidth = +swd.value; for (const x of strips) x.wd = sWidth; result = null; ghosts(); panel(); };
@@ -1197,7 +1292,7 @@ export function mountLamp(root: HTMLElement) {
     return JSON.stringify({
       L: lights.map((l) => ({ id: l.id, d: l.def.id, b: l.bulb?.id, pos: l.pos, n: l.n, sink: l.sink, cut: l.cut, cable: l.cable, dims: l.dims })),
       S: strips.map((x) => ({ id: x.id, d: x.def.id, a: x.a, b: x.b, n: x.n, t: x.type.id, v: x.volt, m: x.mode, w: x.wd })),
-      sw: sw.id, swAt, usbAt, espAt, shaftAt, plinthOff, plinthMargin, esp, espHolder, usb, usbType, hollow, plateOn, floorMode, plate, touchW, touchH, vent, orient,
+      sw: sw.id, swAt, usbAt, espAt, shaftAt, openOn, openW, openL, plinthOff, plinthMargin, esp, espHolder, usb, usbType, hollow, plateOn, floorMode, plate, touchW, touchH, vent, orient,
     });
   }
   function updHist() {
@@ -1222,7 +1317,7 @@ export function mountLamp(root: HTMLElement) {
     });
     strips = o.S.map((x: { id: number; d: string; a: V3; b: V3; n: V3; t: string; v: Volt; m: StripMode; w?: number }) => ({ id: x.id, def: LIGHTS.find((d) => d.id === x.d)!, a: x.a, b: x.b, n: x.n, type: STRIP_TYPES.find((t) => t.id === x.t)!, volt: x.v, mode: x.m, wd: x.w ?? 10 }));
     sw = SWITCHES.find((x) => x.id === o.sw) ?? sw;
-    ({ swAt, usbAt, espAt, shaftAt = null, plinthOff, plinthMargin, esp, espHolder, usb, usbType, hollow, plateOn, floorMode, touchW, touchH, vent } = o);
+    ({ swAt, usbAt, espAt, shaftAt = null, openOn = true, openW = 0, openL = 0, plinthOff, plinthMargin, esp, espHolder, usb, usbType, hollow, plateOn, floorMode, touchW, touchH, vent } = o);
     Object.assign(plate, o.plate);
     if (JSON.stringify(orient) !== JSON.stringify(o.orient)) { orient = o.orient; work = null; }
     nextId = Math.max(nextId, ...lights.map((l) => l.id + 1), ...strips.map((x) => x.id + 1));
@@ -1413,7 +1508,7 @@ export function mountLamp(root: HTMLElement) {
     const flat = k === 'esp' || k === 'plinth' || k === 'shaft';
     const title = { shaft: 'Einführschacht für den LED-Streifen', sw: sw.id === 'touch' ? 'Touch-Sensor' : 'Schalter', usb: `Buchse ${USB_TYPES.find((u) => u.id === usbType)!.name}`, esp: 'ESP32-C3-Halter', plinth: 'Sockel' }[k];
     const hint = {
-      shaft: 'Senkrechter Schacht von unten (Boden/Sockel, z. B. zwischen den Beinen unter dem Rock) bis innen an den Streifen. Bodenplatte abnehmen und den Streifen von unten einschieben. Nur in X/Y verschiebbar.',
+      shaft: 'Einführung von unten (Sockel, z. B. zwischen den Beinen unter dem Rock) bis innen an den Streifen. Mit Sockel und ausgehöhlter Figur wird daraus eine große Öffnung, die sich an der nächsten verdeckten Stelle ausrichtet. Bodenplatte abnehmen und den Streifen von unten einschieben. Nur in X/Y verschiebbar.',
       sw: 'Griff im Bild ziehen oder Pfeile nutzen. „Kippen“ richtet ihn zur Fläche aus.',
       usb: 'Der Punkt ist die Außenseite der Buchse: Öffnung 2 mm durch die Wand, dahinter Tasche für die Platine (14 mm tief). Mit „Z −“ tiefer, mit „waagerecht“ gerade zur Seite.',
       esp: 'Halteschienen auf der Bodenplatte. Passt er an der Stelle nicht, warnt die Lampe beim Erzeugen.',
