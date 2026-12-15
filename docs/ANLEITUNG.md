@@ -362,3 +362,7 @@ Klipper-Konfiguration für einen vorhandenen oder selbst gebauten Drucker.
   - dauerhaft (localStorage), bis du sie im Browser löschst: das unter „Mein Material“ gewählte Filament
     (`kp-material`, nur wenn du eins wählst) und welche Ebenen im Lampenbau sichtbar sind (`kp-lamp-layers`).
 - Ausführlich: Datenschutzerklärung auf koschi-tester.de.
+
+---
+
+*Genannte Marken (z. B. Bambu Lab, Bambu Studio, OrcaSlicer, Creality, Elegoo, Anycubic) gehören ihren Inhabern. KoschiPrint ist ein privates Projekt ohne Verbindung zu den Herstellern.*
