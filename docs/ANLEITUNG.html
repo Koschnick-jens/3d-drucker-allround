@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml">
+<html xmlns="http://www.w3.org/1999/xhtml" lang="de" xml:lang="de">
 <head>
   <meta charset="utf-8" />
   <meta name="generator" content="pandoc 3.11" />
@@ -49,8 +49,15 @@ gelöscht).</p>
 <hr />
 <h2 id="so-ist-die-app-aufgebaut">So ist die App aufgebaut</h2>
 <ul>
-<li><strong>Links das Menü</strong> mit allen Werkzeugen (Reihenfolge
-wie in dieser Anleitung).</li>
+<li><strong>Links das Menü</strong> mit allen Werkzeugen, in Gruppen:
+<em>Modell vorbereiten</em>, <em>Lampen &amp; Licht</em>,
+<em>Erzeugen</em>, <em>Drucken</em>, <em>Drucker</em> (Reihenfolge wie
+in dieser Anleitung). Am Handy ist das Menü eingeklappt: oben rechts
+<strong>☰</strong> öffnet es, daneben steht, auf welcher Seite du
+bist.</li>
+<li><strong>Ganz oben im Menü steht das geladene Modell.</strong> Mit
+<strong>„Laden“</strong> daneben lädst du ein neues Modell von jeder
+Seite aus und bleibst auf der Seite.</li>
 <li><strong>Mitte die 3D-Ansicht:</strong> linke Maustaste = drehen,
 rechte Maustaste = verschieben, Mausrad = zoomen.</li>
 <li><strong>Rechts das Panel</strong> mit Einstellungen, Hinweisen und
@@ -249,6 +256,21 @@ Deckel mit Kabelraum.</li>
 <li>Hat die 3MF einen vorbereiteten <strong>Lampenplatz aus
 Negativ-Teilen</strong>, erscheint <strong>„💡 Lampenplatz
 übernehmen“</strong>.</li>
+<li><strong>Liegt die Figur in Drucklage</strong> (kopfüber oder auf dem
+Rücken), stellt sie das automatische Bestücken zuerst auf. Rückgängig:
+Rechtsklick auf die Figur → <strong>„↺ Ursprüngliche Lage“</strong>.
+Eigene Standfläche: Rechtsklick → <strong>„⬇️ Diese Fläche als
+Boden“</strong>.</li>
+<li><strong>Flache Wandbilder</strong> (kaum Tiefe, glatte Rückseite)
+werden erkannt: innen ist kein Platz für Licht. Die App schlägt
+stattdessen Hinterleuchtung vor (Lithophane-Maker → „LED-Rahmen“ oder
+LED-Streifen hinten).</li>
+<li><strong>Sehr feine Modelle</strong> (über 600 000 Dreiecke, z. B.
+Scans) werden vorher vereinfacht – Abweichung höchstens 0,02 mm, im
+Druck nicht sichtbar. Sonst reicht der Speicher im Browser nicht.</li>
+<li>Hat die Datei <strong>mehrere Objekte</strong> (z. B. Figur + Fuß +
+Schirm einer fertigen Tischlampe), arbeitet der Lampenbau nur mit dem
+gewählten Objekt; ein Hinweis nennt die anderen Teile.</li>
 </ul></li>
 <li>Oder Schritt für Schritt über die nummerierten Abschnitte:
 <ul>
@@ -440,10 +462,14 @@ Material für alle Module.</li>
 <h2 id="generatoren">15. ✨ Generatoren</h2>
 <p>Eigene Teile ohne CAD erzeugen: Box mit Deckel, L-Winkel,
 Stirnzahnrad, Schild mit Text, Lagergehäuse, Kabelclip, Fuß/Dämpfer,
-Schnapphaken, Klick-Stift, Schwalbenschwanz, Toleranztest. (Lithophane
+Schnapphaken, Klick-Stift, Schwalbenschwanz, Toleranztest und die zehn
+Bodenverbindungen für Lampensockel einzeln zum Ausprobieren. (Lithophane
 und Reliefs haben eigene Menüpunkte.)</p>
 <ol type="1">
-<li>Oben den Generator wählen.</li>
+<li>Oben links die <strong>Gruppe</strong> wählen (<em>Boxen &amp;
+Halter</em>, <em>Mechanik</em>, <em>Steck- &amp; Klickverbindungen</em>,
+<em>Kalibrierung</em>, <em>Bodenverbindungen (Lampensockel)</em>),
+daneben den Generator.</li>
 <li>Maße und Optionen einstellen (bei „Schild“ auch den Text).
 Live-Hinweise warnen z. B. vor zu starker Dehnung beim
 Schnapphaken.</li>

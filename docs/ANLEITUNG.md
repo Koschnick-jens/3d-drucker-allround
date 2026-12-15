@@ -9,7 +9,11 @@ KoschiPrint läuft komplett in deinem Browser. Deine Modelle verlassen den Rechn
 
 ## So ist die App aufgebaut
 
-- **Links das Menü** mit allen Werkzeugen (Reihenfolge wie in dieser Anleitung).
+- **Links das Menü** mit allen Werkzeugen, in Gruppen: *Modell vorbereiten*, *Lampen & Licht*, *Erzeugen*,
+  *Drucken*, *Drucker* (Reihenfolge wie in dieser Anleitung). Am Handy ist das Menü eingeklappt: oben rechts
+  **☰** öffnet es, daneben steht, auf welcher Seite du bist.
+- **Ganz oben im Menü steht das geladene Modell.** Mit **„Laden“** daneben lädst du ein neues Modell von jeder
+  Seite aus und bleibst auf der Seite.
 - **Mitte die 3D-Ansicht:** linke Maustaste = drehen, rechte Maustaste = verschieben, Mausrad = zoomen.
 - **Rechts das Panel** mit Einstellungen, Hinweisen und Ergebnissen.
 - **„Mein Material“** (unten links im Menü): Wählst du hier ein Filament, rechnen alle Module damit. Bei
@@ -167,6 +171,15 @@ Macht aus einer Figur eine Lampe: Leuchtmittel/LEDs setzen, Platz und Wärme pr�
    - Hat die Figur eine **Kugel** (z. B. Kristallkugel), erscheint **„💡 Lampe ersetzt die Kugel“**: eine
      Kugel-Leuchte (z. B. E14 G45) sitzt an ihrer Stelle, unten ein flacher Deckel mit Kabelraum.
    - Hat die 3MF einen vorbereiteten **Lampenplatz aus Negativ-Teilen**, erscheint **„💡 Lampenplatz übernehmen“**.
+   - **Liegt die Figur in Drucklage** (kopfüber oder auf dem Rücken), stellt sie das automatische Bestücken
+     zuerst auf. Rückgängig: Rechtsklick auf die Figur → **„↺ Ursprüngliche Lage“**. Eigene Standfläche:
+     Rechtsklick → **„⬇️ Diese Fläche als Boden“**.
+   - **Flache Wandbilder** (kaum Tiefe, glatte Rückseite) werden erkannt: innen ist kein Platz für Licht. Die
+     App schlägt stattdessen Hinterleuchtung vor (Lithophane-Maker → „LED-Rahmen“ oder LED-Streifen hinten).
+   - **Sehr feine Modelle** (über 600 000 Dreiecke, z. B. Scans) werden vorher vereinfacht – Abweichung
+     höchstens 0,02 mm, im Druck nicht sichtbar. Sonst reicht der Speicher im Browser nicht.
+   - Hat die Datei **mehrere Objekte** (z. B. Figur + Fuß + Schirm einer fertigen Tischlampe), arbeitet der
+     Lampenbau nur mit dem gewählten Objekt; ein Hinweis nennt die anderen Teile.
 3. Oder Schritt für Schritt über die nummerierten Abschnitte:
    - **1 · Leuchtmittel:** Art (Fassung E14/E27/GU10…, LED-Ring, LED-Streifen, Bambu Kit 001 …) und Variante
      wählen, dann **„📍 Platz automatisch finden“** oder **„👉 Jetzt auf die Figur klicken“**.
@@ -299,10 +312,12 @@ Empfiehlt das passende Material mit ausführlicher Begründung (FDM und Resin).
 ## 15. ✨ Generatoren
 
 Eigene Teile ohne CAD erzeugen: Box mit Deckel, L-Winkel, Stirnzahnrad, Schild mit Text, Lagergehäuse,
-Kabelclip, Fuß/Dämpfer, Schnapphaken, Klick-Stift, Schwalbenschwanz, Toleranztest.
+Kabelclip, Fuß/Dämpfer, Schnapphaken, Klick-Stift, Schwalbenschwanz, Toleranztest und die zehn
+Bodenverbindungen für Lampensockel einzeln zum Ausprobieren.
 (Lithophane und Reliefs haben eigene Menüpunkte.)
 
-1. Oben den Generator wählen.
+1. Oben links die **Gruppe** wählen (*Boxen & Halter*, *Mechanik*, *Steck- & Klickverbindungen*,
+   *Kalibrierung*, *Bodenverbindungen (Lampensockel)*), daneben den Generator.
 2. Maße und Optionen einstellen (bei „Schild“ auch den Text). Live-Hinweise warnen z. B. vor zu starker Dehnung
    beim Schnapphaken.
 3. Größe, Volumen und Gewicht stehen unter **„Modell“**, darunter der **Drucktipp**.

@@ -5,6 +5,7 @@ import { makeGuide, makeEsphome, wireFor, priceOf, eur, PRICE_DATE, type GuideCt
 import { modelOp } from '../edit/cad';
 import { surfacePath, closestSurface, signedDistFn, rayHit, type SurfPt } from './surface';
 import { findOrbs, type Orb } from './orb';
+import { standInfo } from './stand';
 import { manifold, toIndexed, gcScope } from '../wasm';
 import { mergeMeshes } from '../io/parse';
 import { Viewer } from '../viewer';
@@ -15,37 +16,8 @@ import { download } from '../io/project3mf';
 import { MATERIALS, materialCheck, type Material } from '../filament/data';
 import type { IndexedMesh } from '../mesh/types';
 
-type V3 = [number, number, number];
-type Mat4 = Parameters<Manifold['transform']>[0];
-const fmt = (n: number, d = 0) => n.toLocaleString('de-DE', { maximumFractionDigits: d, minimumFractionDigits: d });
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
-interface Light { id: number; def: LightDef; bulb: Bulb; pos: V3; n: V3; sink: number; cut: boolean; cable: boolean; /** im Sockel, leuchtet von unten durch ein Lichtfenster in die Figur */ base?: boolean; check?: string[]; level?: 'ok' | 'warn' | 'error'; gap?: number; dims: { sockD: number; sockH: number; bulbD: number; bulbL: number; colD: number; colH: number }; /** ersetzt eine gedruckte Kugel der Figur (Kugel wird entfernt, Glaskolben sitzt an ihrer Stelle) */ orb?: { c: V3; r: number }; /** Lampenplatz aus den Negativteilen der 3MF: Figur nur mit den Negativteilen schneiden, nichts zusätzlich */ prep?: boolean; meas?: { h: number; free: number; per: number; need: number; mat: boolean }[] }
-type StripMode = 'wall' | 'chan' | 'out';
-const STRIP_MODES: { id: StripMode; name: string }[] = [
-  { id: 'wall', name: 'innen an der Wand, mit Führung (Figur wird ausgehöhlt)' },
-  { id: 'chan', name: 'Kanal innen, 1,2 mm unter der Oberfläche (massive Figur)' },
-  { id: 'out', name: 'offene Nut außen (2,5 mm, mit Diffusor)' },
-];
-type LayerKey = 'figur' | 'sockel' | 'rohr' | 'platte' | 'saeule' | 'fassung' | 'leucht' | 'streifen' | 'schacht' | 'schalter' | 'buchse' | 'esp' | 'mess';
-const LAYER_COL: Record<LayerKey, number> = { figur: 0xd9a840, sockel: 0xb98cff, rohr: 0xff5d73, platte: 0x5aa9e6, saeule: 0xffe08a, fassung: 0x9aa3b2, leucht: 0xffd84d, streifen: 0xff9f43, schacht: 0x4fd1c5, schalter: 0x3d9bff, buchse: 0x8fd14f, esp: 0x2fbf71, mess: 0x2fbf71 };
-const LAYERS: { k: LayerKey; name: string; tip: string }[] = [
-  { k: 'figur', name: 'Figur', tip: 'die gedruckte Figur' },
-  { k: 'sockel', name: 'Sockel', tip: 'Sockel unter der Figur (gedruckt, gehört zur Figur)' },
-  { k: 'rohr', name: 'Rohr (Schacht/Kabel)', tip: 'Wand um Einführschacht und Kabelweg – überbrückt Luft zwischen Figur und Boden (gedruckt)' },
-  { k: 'platte', name: 'Bodenplatte', tip: 'abnehmbare Bodenplatte (eigenes Teil)' },
-  { k: 'saeule', name: 'Lichtsäule', tip: 'Lichtsäule (eigenes Teil)' },
-  { k: 'fassung', name: 'Fassung', tip: 'Fassung bzw. Modul – wird nicht gedruckt' },
-  { k: 'leucht', name: 'Leuchtmittel', tip: 'Lampe/LED – wird nicht gedruckt' },
-  { k: 'streifen', name: 'LED-Streifen', tip: 'LED-Streifen – wird nicht gedruckt' },
-  { k: 'schacht', name: 'Einführschacht', tip: 'Öffnung von unten zum Einschieben des Streifens' },
-  { k: 'schalter', name: 'Schalter / Touch', tip: 'Schalter oder Touch-Platine – wird nicht gedruckt' },
-  { k: 'buchse', name: 'Buchse', tip: 'Strom-Buchse – wird nicht gedruckt' },
-  { k: 'esp', name: 'ESP32', tip: 'ESP32-C3 auf dem Halter – wird nicht gedruckt' },
-  { k: 'mess', name: 'Messlinien', tip: 'Linien der Messung' },
-];
-interface Strip { id: number; def: LightDef; a: V3; b: V3; n: V3; type: StripType; volt: Volt; mode: StripMode; wd: number; path?: SurfPt[] }
-const STRIP_WIDTHS = [5, 8, 10, 12, 15, 16];
+import { type V3, type Mat4, type Light, type Strip, type StripMode, type LayerKey, STRIP_MODES, LAYER_COL, LAYERS, STRIP_WIDTHS, Retry, fmt, esc, rot3, tilt } from './model';
+import { band, rectChain, tubeChain } from './geom';
 
 /** Modul „Lampenbau“: aus einer Figur eine Lampe machen. */
 export function mountLamp(root: HTMLElement) {
@@ -173,25 +145,8 @@ export function mountLamp(root: HTMLElement) {
   }
   /** Weg des Streifens auf der Oberfläche (folgt der Figur). */
   function stripPath(s: Strip) { if (!s.path) s.path = surfacePath(getWork(), s.a, s.b); return s.path; }
-  /** Band entlang des Weges: Breite quer zum Weg (Mitte offW), Tiefe d0..d1 nach innen (gegen die Außennormale). */
-  function band(w: ManifoldToplevel, pts: SurfPt[], width: number, d0: number, d1: number, offW = 0) {
-    const segs: Manifold[] = [];
-    for (let i = 0; i + 1 < pts.length; i++) {
-      const P = pts[i], Q = pts[i + 1];
-      const dir = [Q.pos[0] - P.pos[0], Q.pos[1] - P.pos[1], Q.pos[2] - P.pos[2]];
-      if (Math.hypot(dir[0], dir[1], dir[2]) < 0.05) continue;
-      const corners: V3[] = [];
-      for (const R of [P, Q]) {
-        const n = R.n, dn = dir[0] * n[0] + dir[1] * n[1] + dir[2] * n[2];
-        let t = [dir[0] - dn * n[0], dir[1] - dn * n[1], dir[2] - dn * n[2]]; const tl = Math.hypot(t[0], t[1], t[2]) || 1; t = t.map((v) => v / tl);
-        const bv = [n[1] * t[2] - n[2] * t[1], n[2] * t[0] - n[0] * t[2], n[0] * t[1] - n[1] * t[0]];
-        for (const wo of [offW - width / 2, offW + width / 2]) for (const d of [d0, d1]) corners.push([R.pos[0] + bv[0] * wo - n[0] * d, R.pos[1] + bv[1] * wo - n[1] * d, R.pos[2] + bv[2] * wo - n[2] * d]);
-      }
-      segs.push(w.Manifold.hull(corners));
-    }
-    return segs.length ? w.Manifold.union(segs) : w.Manifold.sphere(0.01, 4);
-  }
-  let HOLLOW_WALL = 2.4; const HOLLOW_MAX_TRIS = 1500000;
+  // Aushöhlen + Bodenplatte brauchen viel Speicher: ab ca. 1,2 Mio. Dreiecken bricht die Geometrie-Bibliothek im Browser ab (Autotest: 1,48 Mio. → „Aborted“)
+  let HOLLOW_WALL = 2.4; const HOLLOW_MAX_TRIS = 1200000;
   /** Ausschnitt bzw. Führung für einen Streifen. mode 'wall' liefert die Führungsrippen (werden angefügt, nicht abgezogen). */
   function stripCut(w: ManifoldToplevel, s: Strip, mode: StripMode = s.mode) {
     const wd = s.wd + 0.6, P = stripPath(s);
@@ -233,9 +188,35 @@ export function mountLamp(root: HTMLElement) {
     return place(m.rotate([0, 0, usbAt!.rot]), usbAt!);
   }
 
-  /** Modell in Lampen-Lage (ggf. gedreht, damit die gewählte Fläche unten liegt). */
+  /**
+   * Sehr feine Modelle (Scans, > 600 000 Dreiecke) bringen die Geometrie-Bibliothek im Browser an die
+   * Speichergrenze („Aborted“). Vor dem Lampenbau werden sie vereinfacht – Abweichung höchstens 0,02 mm,
+   * das sieht man im Druck nicht (Autotest: 1,48 Mio. → 0,39 Mio. Dreiecke, gleiches Volumen).
+   */
+  const SIMPLIFY_ABOVE = 600000, SIMPLIFY_TOL = 0.02;
+  let simple: { src: IndexedMesh; mesh: IndexedMesh; before: number } | null = null;
+  let simpling: { src: IndexedMesh; p: Promise<void> } | null = null;
+  function ensureSimple(): Promise<void> {
+    const m = store.model?.mesh;
+    if (!m || m.indices.length / 3 <= SIMPLIFY_ABOVE || simple?.src === m) return Promise.resolve();
+    if (simpling?.src !== m) simpling = { src: m, p: doSimple(m) };
+    return simpling.p;
+  }
+  async function doSimple(m: IndexedMesh) {
+    await busy(`Feines Modell vereinfachen (${fmt(m.indices.length / 3 / 1e6, 2)} Mio. Dreiecke, Abweichung höchstens ${fmt(SIMPLIFY_TOL, 2)} mm) …`);
+    const w = await manifold(); const gc = gcScope(w);
+    try {
+      const mm = new w.Mesh({ numProp: 3, vertProperties: m.positions, triVerts: m.indices }); mm.merge();
+      const M = new w.Manifold(mm);
+      if (M.status() === 'NoError') { simple = { src: m, mesh: toIndexed(M.simplify(SIMPLIFY_TOL)), before: m.indices.length / 3 }; work = null; ratioFor = null; }
+    } catch { /* dann eben unvereinfacht */ }
+    gc.end();
+    await busy(null);
+  }
+  const simpleNote = () => (simple && simple.src === store.model?.mesh ? `Feines Modell vereinfacht: ${fmt(simple.before / 1e6, 2)} → ${fmt(simple.mesh.indices.length / 3 / 1e6, 2)} Mio. Dreiecke (Abweichung höchstens ${fmt(SIMPLIFY_TOL, 2)} mm, im Druck nicht sichtbar)` : '');
+  /** Modell in Lampen-Lage (ggf. vereinfacht und gedreht, damit die gewählte Fläche unten liegt). */
   function getWork(): IndexedMesh {
-    const m = store.model!.mesh;
+    const m0 = store.model!.mesh, m = simple?.src === m0 ? simple.mesh : m0;
     if (work && workFor === m) return work;
     workFor = m;
     if (!orient) { work = m; return work; }
@@ -269,6 +250,7 @@ export function mountLamp(root: HTMLElement) {
   /** Anteil der Standfläche an der Grundfläche (für „Boden automatisch“), wird im Hintergrund berechnet. */
   function ratioCache() {
     if (!store.model) return null;
+    if (store.model.mesh.indices.length / 3 > SIMPLIFY_ABOVE && simple?.src !== store.model.mesh) return null; // erst vereinfachen
     const m = getWork();
     if (ratioFor !== m) {
       ratioFor = m; ratio = null; footPoly = null;
@@ -287,7 +269,9 @@ export function mountLamp(root: HTMLElement) {
     }
     return boxV;
   }
-  const plinthExpected = () => plateOn && (floorMode === 'plinth' || (floorMode === 'auto' && ratio != null && (ratio < 0.12 || room < FLOOR_ROOM_MIN)));
+  /** Figur, bei der die Platte im Fuß beim Erzeugen nicht ging – dann gilt für sie „Sockel“ */
+  let forcedFor: IndexedMesh | null = null;
+  const plinthExpected = () => plateOn && (floorMode === 'plinth' || (floorMode === 'auto' && (forcedFor === getWork() || (ratio != null && (ratio < 0.12 || room < FLOOR_ROOM_MIN)))));
   const plinthH = () => plate.t + plate.cavity + 3;
   /** Unterkante des Bodens (Figur oder Sockel) vor dem Erzeugen */
   const floorZ = () => wbox().min[2] - (plinthExpected() ? plinthH() : 0);
@@ -453,20 +437,6 @@ export function mountLamp(root: HTMLElement) {
     return [op.cx - dx * (t + 3.5), op.cy - dy * (t + 3.5)];
   }
   /** Rechteck-Rohr entlang des Kanals (Breite W quer, Dicke T), als Kette konvexer Hüllen. */
-  function tubeChain(w: ManifoldToplevel, c: { pts: V3[]; tans: V3[]; b: V3 }, W: number, T: number) { return rectChain(w, { ...c, s: 1 }, -W / 2, W / 2, -T / 2, T / 2); }
-  /** Rechteck [b0..b1] × [v0..v1] entlang des Kanals; v zeigt zur Rückseite des Streifens (zur Figurwand). */
-  function rectChain(w: ManifoldToplevel, c: { pts: V3[]; tans: V3[]; b: V3; s: number }, b0: number, b1: number, v0: number, v1: number) {
-    const segs: Manifold[] = [];
-    const ring = (i: number) => {
-      const t = c.tans[i], b = c.b, p = c.pts[i];
-      let u = [b[1] * t[2] - b[2] * t[1], b[2] * t[0] - b[0] * t[2], b[0] * t[1] - b[1] * t[0]]; const ul = (Math.hypot(u[0], u[1], u[2]) || 1) * c.s; u = u.map((v) => v / ul);
-      const out: V3[] = [];
-      for (const sw of [b0, b1]) for (const su of [v0, v1]) out.push([p[0] + b[0] * sw + u[0] * su, p[1] + b[1] * sw + u[1] * su, p[2] + b[2] * sw + u[2] * su]);
-      return out;
-    };
-    for (let i = 0; i + 1 < c.pts.length; i++) segs.push(w.Manifold.hull([...ring(i), ...ring(i + 1)]));
-    return w.Manifold.union(segs);
-  }
   function partAt(k: PartKey): { pos: V3; n: V3 } | null {
     if (k === 'shaft') { const sh = shaftInfo(); return sh ? { pos: [sh.E[0], sh.E[1], (floorZ() + sh.top) / 2], n: [0, 0, 1] } : null; }
     if (k === 'sw') return swAt;
@@ -481,14 +451,6 @@ export function mountLamp(root: HTMLElement) {
     else if (k === 'shaft') shaftAt = { x: pos[0], y: pos[1] };
     else if (k === 'plinth') { const b = wbox(); plinthOff = [pos[0] - (b.min[0] + b.max[0]) / 2, pos[1] - (b.min[1] + b.max[1]) / 2]; }
     result = null;
-  }
-  /** Richtung um X/Y kippen (Grad). */
-  function tilt(n0: V3, rotDeg: [number, number]): V3 {
-    const [ax, ay] = rotDeg.map((a) => (a * Math.PI) / 180);
-    let [x, y, z] = n0;
-    if (ax) { const c = Math.cos(ax), s2 = Math.sin(ax); [y, z] = [y * c - z * s2, y * s2 + z * c]; }
-    if (ay) { const c = Math.cos(ay), s2 = Math.sin(ay); [x, z] = [x * c + z * s2, -x * s2 + z * c]; }
-    const n = Math.hypot(x, y, z) || 1; return [x / n, y / n, z / n];
   }
   function nudgePart(k: PartKey, d: V3, r?: [number, number], spin = 0) {
     if (k === 'esp') { const e = espP(); espAt = { x: e.x + d[0], y: e.y + d[1], ang: (((e.ang + spin) % 360) + 360) % 360 }; result = null; }
@@ -949,19 +911,39 @@ export function mountLamp(root: HTMLElement) {
   }
 
   // ---------- Erzeugen ----------
-  async function build() {
+  const SKIN = 1.2;
+  /** Modelle, bei denen schon nach der Standfläche gefragt wurde */
+  const standAsked = new WeakSet<IndexedMesh>();
+  /**
+   * Wie hoch darf das Lichtfenster über dem Ring sein? Senkrecht nach oben bis zur Oberseite des
+   * Materials darüber (Strahl an 5 Stellen), minus 1,2 mm Haut. Ohne Treffer: frei (Licht geht in die Figur).
+   */
+  function windowRoom(pos: V3, r: number) {
+    const m = getWork();
+    const at = (dx: number, dy: number) => {
+      const o: V3 = [pos[0] + dx * r, pos[1] + dy * r, pos[2] + 0.01];
+      const h1 = rayHit(m, o, [0, 0, 1], 1000); if (!h1) return Infinity;
+      // Startpunkt unter der Figur (Sockel): erst Eintritt, dann Austritt; sonst ist der erste Treffer schon der Austritt
+      const inside = o[2] >= wbox().min[2] - 0.01;
+      const h2 = inside ? h1 : rayHit(m, [h1.pos[0], h1.pos[1], h1.pos[2] + 0.05], [0, 0, 1], 1000);
+      return (h2 ? h2.pos[2] : h1.pos[2]) - SKIN - pos[2];
+    };
+    return { center: at(0, 0), rim: Math.min(at(0.7, 0), at(-0.7, 0), at(0, 0.7), at(0, -0.7)) };
+  }
+  async function build(retry?: string) {
     if (!store.model) return;
+    await ensureSimple();
     await busy('Lampe wird erzeugt …');
     const w = await manifold();
     const gc = gcScope(w);
     try {
       let M = await base(w);
-      const notes: string[] = [];
+      const notes: string[] = retry ? [retry] : [];
       // Boden: eigene Standfläche zu klein (liegende Figur, Füße) → Sockel unter der Figur
-      plinthUsed = plateOn && (floorMode === 'plinth' || (floorMode === 'auto' && measureFloor(M).needPlinth));
+      plinthUsed = plateOn && (floorMode === 'plinth' || (floorMode === 'auto' && (forcedFor === getWork() || measureFloor(M).needPlinth)));
       let didHollow = false;
       if (hollow) {
-        const tris = store.model.mesh.indices.length / 3;
+        const tris = getWork().indices.length / 3;
         if (tris > HOLLOW_MAX_TRIS) notes.push('Nicht ausgehöhlt: Modell ist für den Browser zu fein – im Slicer 0 % Infill und 3–4 Wände einstellen, wirkt genauso.');
         else if (tris <= 40000) { await busy('Höhle die Figur aus …'); M = modelOp(w, M, { op: 'hollow', wall: HOLLOW_WALL, drain: 0 }); didHollow = true; }
         else {
@@ -1086,11 +1068,14 @@ export function mountLamp(root: HTMLElement) {
         catch (e) {
           if (plinthUsed) throw new Error(`Bodenplatte nicht möglich: ${(e as Error).message}`);
           if (floorMode === 'figure') throw new Error(`Bodenplatte in der Figur nicht möglich: ${(e as Error).message} Tipp: „Boden: Sockel unter der Figur“ wählen oder per Rechtsklick eine andere Fläche als Boden.`);
-          // automatisch: dann eben mit Sockel
-          const p = addPlinth(w, M, { t: plate.t, cavity: plate.cavity, margin: plinthMargin, shift: plinthOff });
-          M = p.model; plinthUsed = true;
-          notes.push(`In der Figur war kein Platz für die Platte (${(e as Error).message.replace(/ –.*$/, '')}) – deshalb Sockel unter der Figur (${Math.round(p.height)} mm).`);
-          r = basePlate(w, M, opts);
+          // automatisch: dann eben mit Sockel. Teile an der Bodenwand (Touch, Buchse) mit in den Sockel nehmen
+          // und neu erzeugen, damit Taschen und Durchbrüche zum Sockel passen.
+          const zTop = wbox().min[2] + plate.t + plate.cavity + 6;
+          const ang = (n: V3) => (Math.atan2(n[1], n[0]) * 180) / Math.PI;
+          forcedFor = getWork(); ratioFor = null; await ensureFoot();
+          if (swAt && swAt.pos[2] < zTop) swAt = floorWallPoint(ang(swAt.n), floorZ() + plate.t + plate.cavity / 2 + 1.5);
+          if (usbAt && usbAt.pos[2] < zTop) { const u = USB_TYPES.find((x) => x.id === usbType)!; usbAt = { ...floorWallPoint(ang(usbAt.n), floorZ() + plate.t + Math.max(5, u.h / 2 + 1.5)), rot: usbAt.rot }; }
+          throw new Retry(`In der Figur war kein Platz für die Platte (${(e as Error).message.replace(/ –.*$/, '')}) – deshalb Sockel unter der Figur; Touch-Sensor und Buchse sitzen jetzt am Sockel.`);
         }
         M = r.model; plateM = r.plate; pw = r.warn ?? '';
         if (shaftDown) M = M.subtract(shaftDown);
@@ -1120,7 +1105,15 @@ export function mountLamp(root: HTMLElement) {
           const r = l.dims.sockD / 2 + 0.5, top = l.pos[2], rw = ringLike ? Math.max(5, l.dims.sockD / 2 - 5) : Math.max(5, l.dims.bulbD / 2 + 1);
           bc.push(w.Manifold.cylinder(l.dims.sockH + 22, r, r, 96).translate([l.pos[0], l.pos[1], top + 1 - l.dims.sockH - 22]));
           // Fenster bzw. Platz für die Lampe nach oben (Glühlampenform ragt in die Figur)
-          bc.push(w.Manifold.cylinder(Math.max(plate.t + 12, ringLike ? 0 : l.dims.bulbL + 2), rw, rw, 96).translate([l.pos[0], l.pos[1], top]));
+          // Fenster nie durch dünne Stellen nach außen brechen (Felssockel, Füße): am Rand dünn → schmaleres
+          // Fenster in der Mitte; auch in der Mitte dünn → flacheres Fenster mit 1,2 mm Haut oben
+          const want = Math.max(plate.t + 12, ringLike ? 0 : l.dims.bulbL + 2), room = windowRoom(l.pos, rw);
+          let wr = rw, wh = want;
+          if (room.rim < want) {
+            if (room.center >= want) { wr = Math.max(4, rw * 0.45); notes.push(`Lichtfenster schmaler (Ø ${fmt(wr * 2, 0)} mm), weil die Figur am Rand darüber dünn ist – sonst bräche es nach außen durch.`); }
+            else { wh = Math.max(0, room.center); notes.push(`Lichtfenster nur ${fmt(wh, 0)} mm hoch, damit oben ${fmt(SKIN, 1)} mm Material bleiben (sonst Loch im dünnen Sockel) – das Licht scheint durch die dünne Schicht.`); }
+          }
+          if (wh > 0.5) bc.push(w.Manifold.cylinder(wh, wr, wr, 96).translate([l.pos[0], l.pos[1], top]));
         }
         M = M.subtract(w.Manifold.union(bc));
         notes.push(baseLights.some((l) => l.def.id === 'bambu-ring') && !plateOn ? 'Bambu-Ring-LED: Tasche Ø 18,4 mm unten im Fuß, von unten eindrücken (Absatz hält ihn), Lichtfenster nach oben. Schalten mit dem Magneten von unten (ca. 1 cm), zum Batteriewechsel herausziehen.' : 'LED-Ring sitzt in einer Tasche unter der Sockeldecke (von unten mit Heißkleber fixieren); darüber ein Lichtfenster in die Figur.');
@@ -1144,7 +1137,10 @@ export function mountLamp(root: HTMLElement) {
       result = { model: toIndexed(M), plate: plateM ? toIndexed(plateM) : null, extra, parts };
       say(`Lampe erzeugt: ${lights.length} Leuchtmittel, ${strips.length} LED-Streifen${sb ? ', Schalter-Ausschnitt' : ''}${plateOn ? `, Bodenplatte (${PLATE_JOINS.find((j) => j.id === plate.join)!.name})` : ''}.${pw ? ' ' + pw : ''}`, pw ? 'warn' : 'ok');
       if (result) { built.set(snap(), { result, zShift, plinthUsed, msg, lvl: msgLevel }); if (built.size > 12) built.delete(built.keys().next().value!); }
-    } catch (e) { sayErr(e); }
+    } catch (e) {
+      if (e instanceof Retry && !retry) { gc.end(); await busy(null); return build(e.message); }
+      sayErr(e);
+    }
     gc.end();
     await busy(null);
     showModel();
@@ -1210,6 +1206,14 @@ export function mountLamp(root: HTMLElement) {
   // ---------- Panel ----------
   /** Hinweis „Kugel erkannt“ (Erkennung läuft einmal je Modell/Lage im Hintergrund an). */
   let orbBusy = false;
+  /** Datei mit mehreren Objekten: Lampenbau arbeitet nur mit dem gewählten – fertige Lampenteile (Fuß, Schirm, Platte) werden nicht mitbenutzt. */
+  function siblingsHtml() {
+    const sib = store.model?.siblings;
+    if (!sib || sib.length < 2) return '';
+    const others = sib.filter((_, i) => i !== store.model!.index);
+    const lampish = others.filter((n) => /fu(ss|ß)|foot|base|sockel|boden|plate|platte|schirm|shade|stab|rod|pole|lamp/i.test(n));
+    return `<div class="issue warn">🧩 Die Datei hat ${sib.length} Objekte – der Lampenbau arbeitet nur mit <b>${esc(store.model!.name)}</b>. ${lampish.length ? `Teile wie ${lampish.slice(0, 3).map((n) => `„${esc(n)}“`).join(', ')} sehen nach einer fertigen Lampe aus (Fuß, Schirm, Platte): diese werden <b>nicht</b> mitbenutzt, die Elektronik kommt in einen eigenen Sockel bzw. die Figur. Für das vorhandene Lampenteil es unter <a href="#repair">Prüfen &amp; Reparieren</a> oben auswählen.` : `Andere Objekte (${others.slice(0, 3).map((n) => `„${esc(n)}“`).join(', ')}${others.length > 3 ? ' …' : ''}) – z. B. eine mitgelieferte Bodenplatte – werden nicht mitbenutzt; Auswahl oben unter <a href="#repair">Prüfen &amp; Reparieren</a>.`}</div>`;
+  }
   function orbHtml() {
     if (!store.model) return '';
     const pr = detectPrep();
@@ -1253,6 +1257,7 @@ export function mountLamp(root: HTMLElement) {
       ${msg ? `<div class="issue ${msgLevel}">${esc(msg)}</div>` : ''}
       <h4>1 · Leuchtmittel</h4>
       ${orbHtml()}
+      ${siblingsHtml()}
       ${lights.length || strips.length ? '<p class="muted">Wechsel hier tauscht die ganze Beleuchtung: neu bestücken und Lampe sofort neu erzeugen.</p>' : ''}<label class="inline"><b>Art</b><select id="l-type">${groups.map((g) => `<optgroup label="${g}">${LIGHTS.filter((l) => l.group === g).map((l) => `<option value="${l.id}" ${l.id === lightDef.id ? 'selected' : ''}>${l.icon} ${l.name}</option>`).join('')}</optgroup>`).join('')}</select></label>
       ${isStrip ? '' : `<label class="inline"><b>Leuchtmittel</b><select id="l-bulb">${lightDef.bulbs.map((b) => `<option value="${b.id}" ${b.id === bulbId ? 'selected' : ''}>${b.name}</option>`).join('')}</select></label>`}
       <p class="muted">${esc(lightDef.tip)}${isStrip ? '' : ` Fassung/Modul Ø ${lightDef.sockD} × ${lightDef.sockH} mm (Richtwert).`}</p>
@@ -1324,7 +1329,7 @@ export function mountLamp(root: HTMLElement) {
         ${(() => { const hmax = Math.max(0, ...plan.parts.filter((p) => p.dims[0]).map((p) => Math.min(...p.dims))); return hmax && plateOn && hmax + 3 > plate.cavity ? `<div class="issue warn">Hohlraum im Fuß (${plate.cavity} mm) ist für die Bauteile knapp – Hohlraum-Höhe auf mind. ${Math.ceil(hmax + 3)} mm stellen.</div>` : ''; })()}` : '<p class="muted">Erst ein Leuchtmittel setzen – die Spannung ergibt sich daraus.</p>'}
 
       <h4>5 · Figur &amp; Bodenplatte</h4>
-      <label class="inline"><b>Figur aushöhlen</b><input type="checkbox" id="l-hollow" ${hollow ? 'checked' : ''}><span class="muted">${store.model.mesh.indices.length / 3 > HOLLOW_MAX_TRIS ? 'bei so feinen Modellen besser im Slicer: 0 % Infill, 3–4 Wände' : ''}</span> </label>
+      <label class="inline"><b>Figur aushöhlen</b><input type="checkbox" id="l-hollow" ${hollow ? 'checked' : ''}><span class="muted">${getWork().indices.length / 3 > HOLLOW_MAX_TRIS ? 'bei so feinen Modellen besser im Slicer: 0 % Infill, 3–4 Wände' : ''}</span> </label>
       <label class="inline" title="Weißes/transluzentes Filament leuchtet mit 1,2–1,6 mm Wand deutlich heller"><b>Wand innen</b><input type="number" id="l-hwall" value="${HOLLOW_WALL}" min="1.2" max="6" step="0.2" style="width:60px"><span class="muted">mm (hell leuchten: 1,2–1,6)</span></label>
       <label class="inline"><b>Bodenplatte</b><input type="checkbox" id="l-plate" ${plateOn ? 'checked' : ''}></label>
       ${plateOn ? `<label class="inline"><b>Boden</b><select id="l-floor"><option value="auto" ${floorMode === 'auto' ? 'selected' : ''}>automatisch</option><option value="figure" ${floorMode === 'figure' ? 'selected' : ''}>in der Figur (Standfläche)</option><option value="plinth" ${floorMode === 'plinth' ? 'selected' : ''}>Sockel unter der Figur</option></select></label>
@@ -1574,15 +1579,32 @@ export function mountLamp(root: HTMLElement) {
   }
   async function autoFill() {
     if (!store.model) return;
-    if (!userPickedType) {
+    await ensureSimple();
+    // Lage prüfen: Modelle liegen oft in Drucklage (kopfüber, auf dem Rücken) – vorher aufstellen
+    let turned = '';
+    if (!orient) {
+      const si = standInfo(store.model.mesh);
+      if (si.wallPicture) {
+        say('Flaches Wandbild erkannt (kaum Tiefe, glatte Rückseite) – innen ist kein Platz für Licht, und eine Bodenplatte passt nicht. Besser hinterleuchten: unter „Lithophane-Maker“ → „LED-Rahmen (Leuchtbild)“ einen Rahmen mit LED-Streifen bauen, oder hier unter Leuchtmittel einen LED-Streifen „offene Nut außen“ von Hand auf die Rückseite legen. Soll das Bild stehen: Rechtsklick auf eine Kante → „Diese Fläche als Boden“.', 'warn');
+        showModel(); panel(); return;
+      }
+      if (si.down && !si.sure && !standAsked.has(store.model.mesh)) {
+        // Nur Verdacht (liegend): einmal nachfragen statt raten – beim nächsten Klick wird so bestückt, wie die Figur liegt
+        standAsked.add(store.model.mesh);
+        say('Die Figur liegt vermutlich in Drucklage (auf dem Rücken) – als Lampe soll sie aber stehen. Bitte die Standfläche wählen: Rechtsklick auf die Unterseite des Fußes → „⬇️ Diese Fläche als Boden“, danach noch einmal „Automatisch bestücken“. Soll sie so liegen bleiben, einfach gleich noch einmal „Automatisch bestücken“ klicken.', 'warn');
+        showModel(); panel(); return;
+      }
+      if (si.down && si.sure) { orient = rot3(si.down, [0, 0, -1], null); work = null; ratioFor = null; turned = `Figur ${si.why} → automatisch aufgestellt (Rechtsklick → „↺ Ursprüngliche Lage“ macht das rückgängig)`; }
+    }
+    if (!userPickedType && !orient) {
       const p = detectPrep(); if (p) { await usePrep(p); return; }
       const o = detectOrb(); if (o) { await useOrb(o); return; }
     }
     await busy('Bestücke automatisch …');
     restoring = true;
     lights = []; strips = []; shaftAt = null; sel = null; selX = null; result = null; measLines = null; mode = null; pendingA = null;
-    const done: string[] = [], miss: string[] = [];
-    if (store.model.mesh.indices.length / 3 <= HOLLOW_MAX_TRIS) hollow = true;
+    const done: string[] = [turned, simpleNote()].filter(Boolean), miss: string[] = [];
+    if (getWork().indices.length / 3 <= HOLLOW_MAX_TRIS) hollow = true;
     else miss.push('Figur ist zu fein zum Aushöhlen im Browser – im Slicer 0 % Infill und 3–4 Wände einstellen');
     const chosen = lightDef, chosenBulb = bulbId;
     const stripType = sType.volts.includes(sVolt) ? sType : STRIP_TYPES[0];
@@ -1793,28 +1815,12 @@ export function mountLamp(root: HTMLElement) {
     refresh() {
       viewer.setPlate(store.printer.type === 'FDM' ? store.printer.volume : [256, 256, 256]);
       const m = store.model;
-      if (m && m.mesh !== lastModel && m.mesh !== srcMesh) { lastModel = m.mesh; hist.length = 0; hIdx = -1; built.clear(); lights = []; strips = []; swAt = null; usbAt = null; espAt = null; selX = null; plinthOff = [0, 0]; result = null; msg = ''; scaleHint = ''; orient = null; work = null; sel = null; measLines = null; showModel(true); }
+      if (m && m.mesh !== lastModel && m.mesh !== srcMesh) {
+        lastModel = m.mesh; hist.length = 0; hIdx = -1; built.clear(); lights = []; strips = []; swAt = null; usbAt = null; espAt = null; selX = null; plinthOff = [0, 0]; result = null; msg = ''; scaleHint = ''; orient = null; work = null; sel = null; measLines = null; forcedFor = null; showModel(true);
+        if (m.mesh.indices.length / 3 > SIMPLIFY_ABOVE) void ensureSimple().then(() => { if (store.model === m) { showModel(); panel(); } });
+      }
       else if (m) showModel();
       panel();
     },
   };
-}
-
-/** Drehmatrix (3×3 zeilenweise), die Richtung a auf b dreht – optional nach einer vorhandenen Drehung. */
-function rot3(a: V3, b: V3, prev: number[] | null): number[] {
-  // a liegt im aktuellen (schon gedrehten) System; neue Drehung danach anwenden
-  const la = Math.hypot(...a), x = a.map((v) => v / la), y = b;
-  const v = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
-  const c = x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
-  let R: number[][];
-  if (c < -0.9999) R = [[1, 0, 0], [0, -1, 0], [0, 0, -1]];
-  else {
-    const K = [[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]];
-    const K2 = K.map((r, i) => r.map((_, j) => K[i][0] * K[0][j] + K[i][1] * K[1][j] + K[i][2] * K[2][j]));
-    R = [0, 1, 2].map((i) => [0, 1, 2].map((j) => (i === j ? 1 : 0) + K[i][j] + K2[i][j] / (1 + c)));
-  }
-  const P = prev ? [[prev[0], prev[1], prev[2]], [prev[3], prev[4], prev[5]], [prev[6], prev[7], prev[8]]] : [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-  const out: number[] = [];
-  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) out.push(R[i][0] * P[0][j] + R[i][1] * P[1][j] + R[i][2] * P[2][j]);
-  return out;
 }

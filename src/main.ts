@@ -203,7 +203,7 @@ function update(recenter: boolean) {
   const best = o.fixed ?? o;
   if (store.model?.mesh !== best.mesh) {
     const negatives = (o.parts ?? []).filter((p) => p.on && p.type === 'negative_part' && p.mesh).map((p) => ({ name: p.name, mesh: clipBack(scaleAbout(p.mesh!, (p.pct ?? 100) / 100), p.back ?? null) }));
-    store.setModel({ index: current, name: o.name, mesh: best.mesh, report: best.report, repaired: !!o.fixed, negatives: negatives.length ? negatives : undefined });
+    store.setModel({ index: current, name: o.name, mesh: best.mesh, report: best.report, repaired: !!o.fixed, negatives: negatives.length ? negatives : undefined, siblings: objects.length > 1 ? objects.map((x) => x.name) : undefined });
   }
   viewer.show(view.mesh, view.report.problemLines, view.report.flippedTris, recenter);
   if (!(showFixed && o.fixed) && o.parts) {
