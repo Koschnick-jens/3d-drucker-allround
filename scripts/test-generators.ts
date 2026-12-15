@@ -12,5 +12,6 @@ for (const g of GENS) {
   const t = Object.fromEntries((g.text ?? []).map((x) => [x.key, x.def]));
   const m = await g.build(w as any, p, t);
   const bb = m.boundingBox();
+  if (m.status() !== 'NoError' || !(m.volume() > 0)) { console.error('FEHLER', g.id, m.status(), m.volume()); process.exitCode = 1; }
   console.log(g.id.padEnd(8), 'status', m.status(), 'genus', m.genus(), 'vol', m.volume().toFixed(0), 'tris', m.numTri(), 'bb', bb.min.map((v: number) => v.toFixed(1)).join(','), '→', bb.max.map((v: number) => v.toFixed(1)).join(','));
 }

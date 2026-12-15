@@ -19,3 +19,12 @@ export const MODULES: AppModule[] = [
   { id: 'builder', title: 'Drucker-Baukasten', icon: '🛠️', ready: true, desc: 'Eigenen Drucker zusammenstellen: Bauform, Vorgaben, Komponenten mit Preisen, Teileliste, Klipper.', plan: ['Bauform → Vorgaben → Komponente für Komponente (max. 10 Optionen)', 'Grafische Darstellung und Teileliste mit Bezugsquellen', 'Druckbare Teile und fertige printer.cfg'] },
   { id: 'klipper', title: 'Drucker & Klipper optimieren', icon: '⚙️', ready: true, desc: 'Vorhandenen Drucker wählen, Umbauten planen, Klipper-Config erzeugen.', plan: ['printer.cfg-Generator je Board', 'Input Shaper, Pressure Advance, Bed Mesh, Makros', 'Umbau-Vorschläge (Board, Verstärkungen)'] },
 ];
+
+/** Menügruppen in Anzeigereihenfolge (jede Modul-ID genau einmal) */
+export const MENU_GROUPS: { title: string; ids: string[] }[] = [
+  { title: 'Modell vorbereiten', ids: ['repair', 'edit', 'purpose', 'topo', 'support', 'infill', 'connect'] },
+  { title: 'Lampen & Licht', ids: ['lamp', 'lampgen', 'litho', 'shadow'] },
+  { title: 'Erzeugen', ids: ['relief', 'generator'] },
+  { title: 'Drucken', ids: ['slice', 'filament'] },
+  { title: 'Drucker', ids: ['builder', 'klipper'] },
+];

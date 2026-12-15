@@ -11,7 +11,8 @@
 </head>
 <body>
   <aside class="nav">
-    <div class="brand">Koschi<span>Print</span></div>
+    <div class="nav-head"><div class="brand">Koschi<span>Print</span></div><span id="nav-current" class="nav-current"></span><button id="nav-toggle" class="nav-toggle" aria-label="Menü öffnen oder schließen">☰</button></div>
+    <div class="nav-model"><span class="muted">Modell</span><b id="nav-model-name">keins geladen</b><label class="btn small">Laden<input id="file-any" type="file" accept=".stl,.obj,.3mf" hidden /></label></div>
     <nav id="menu"></nav>
     <div class="mymat"><label for="my-mat">Mein Material</label><select id="my-mat"></select><div id="my-mat-note"></div></div>
     <div class="nav-foot">Läuft im Browser – deine Modelle verlassen den Rechner nicht. Einzige Ausnahme: die Topologie-Optimierung rechnet auf dem koschi-tester.de-Server.<br /><a href="./THIRD-PARTY-NOTICES.txt" target="_blank">Open-Source-Lizenzen</a></div>

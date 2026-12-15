@@ -1,13 +1,14 @@
 {
   "name": "koschiprint",
   "version": "1.0.0",
-  "description": "",
+  "description": "KoschiPrint – 3D-Modelle prüfen, reparieren und für den Druck optimieren (läuft im Browser).",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node scripts/run-tests.mjs",
     "dev": "vite",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "check": "tsc --noEmit && node scripts/run-tests.mjs"
   },
   "keywords": [],
   "author": "",
@@ -31,5 +32,6 @@
     "typescript": "^7.0.2",
     "vite": "^8.4.2"
   },
-  "type": "module"
+  "type": "module",
+  "private": true
 }

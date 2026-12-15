@@ -33,9 +33,13 @@ export function mountGenerator(root: HTMLElement, o: GenPageOpts = {}) {
   let img: ImgInput | null = null;
   let imgUrl = '';
 
+  // Gruppen (nur wenn die Generatoren welche haben): Auswahlfeld + Knöpfe der gewählten Gruppe
+  const groups = [...new Set(list.map((g) => g.group).filter((g): g is string => !!g))];
+  const shortName = (g: Gen) => (g.group?.startsWith('Bodenverbindungen') ? g.name.replace(/^Bodenverbindung:\s*/, '') : g.name);
   root.innerHTML = `
     <div class="toolbar">
-      <div class="chips" id="${P}-list">${list.map((g) => `<button class="chip" data-gen="${g.id}">${g.icon} ${g.name}</button>`).join('')}</div>
+      ${groups.length > 1 ? `<select id="${P}-grp" class="gen-grp" aria-label="Gruppe">${groups.map((g) => `<option>${esc(g)}</option>`).join('')}</select>` : ''}
+      <div class="chips" id="${P}-list">${list.map((g) => `<button class="chip" data-gen="${g.id}" data-grp="${esc(g.group ?? '')}">${g.icon} ${shortName(g)}</button>`).join('')}</div>
       <span class="spacer"></span>
       <button id="${P}-stl" class="btn" disabled>STL</button><button id="${P}-3mf" class="btn primary" disabled>3MF herunterladen</button>
     </div>
@@ -72,8 +76,15 @@ export function mountGenerator(root: HTMLElement, o: GenPageOpts = {}) {
     if (my === seq) { q('#'+P+'-busy').hidden = true; panel(); }
   }
 
+  const showGroup = (grp: string) => {
+    if (groups.length < 2) return;
+    root.querySelectorAll<HTMLButtonElement>('[data-gen]').forEach((b) => (b.hidden = b.dataset.grp !== grp));
+    const sel = q<HTMLSelectElement>('#' + P + '-grp');
+    if (sel.value !== grp) sel.value = grp;
+  };
   function panel() {
     root.querySelectorAll<HTMLButtonElement>('[data-gen]').forEach((b) => b.classList.toggle('on', b.dataset.gen === gen.id));
+    if (gen.group) showGroup(gen.group);
     q('#'+P+'-panel').innerHTML = `<h3>${gen.icon} ${gen.name}</h3><p class="muted">${gen.desc}</p>
       ${gen.image ? `<div class="btnrow"><label class="btn">${img ? 'Anderes Bild' : '📷 Bild wählen'}<input type="file" id="${P}-img" accept="image/*" hidden></label>${o.sample ? `<button class="btn" id="${P}-sample">🧪 Beispielbild</button>` : ''}</div>${imgUrl ? `<img class="thumb" src="${imgUrl}" alt="">` : ''}
         ${gen.imgHint ? `<p class="muted">${gen.imgHint}</p>` : ''}
@@ -113,6 +124,8 @@ export function mountGenerator(root: HTMLElement, o: GenPageOpts = {}) {
   }
 
   root.querySelectorAll<HTMLButtonElement>('[data-gen]').forEach((b) => (b.onclick = () => { gen = list.find((g) => g.id === b.dataset.gen)!; info = ''; panel(); build(); }));
+  const gsel = root.querySelector<HTMLSelectElement>('#' + P + '-grp');
+  if (gsel) gsel.onchange = () => { showGroup(gsel.value); const first = list.find((g) => g.group === gsel.value); if (first && first.id !== gen.id) { gen = first; info = ''; panel(); build(); } };
   const fname = () => `${P === 'g' ? '' : P + '-'}${gen.id}-${Object.values(p()).slice(0, 3).join('x')}`;
   q('#'+P+'-stl').onclick = () => mesh && download(toBinarySTL(mesh), fname() + '.stl', 'model/stl');
   q('#'+P+'-3mf').onclick = () => mesh && download(to3MF(mesh, gen.name), fname() + '.3mf');

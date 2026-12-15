@@ -2,26 +2,10 @@ import { MATERIALS, materialCheck, density } from './filament/data';
 import { scaleAbout, clipBack } from './mesh/xform';
 import { Viewer } from './viewer';
 
-import { MODULES } from './modules';
+import { MODULES, MENU_GROUPS } from './modules';
 import { issues } from './mesh/analyze';
 import type { IndexedMesh, MeshReport } from './mesh/types';
 import { store, printerOptions } from './state';
-import { mountPurpose } from './purpose/page';
-import { mountFilament } from './filament/page';
-import { mountSupports } from './supports/page';
-import { mountInfill } from './infill/page';
-import { mountKlipper } from './klipper/page';
-import { mountBuilder } from './builder/page';
-import { mountGenerator } from './generator/page';
-import { mountSlice } from './slice/page';
-import { mountConnect } from './connect/page';
-import { mountLamp } from './lamp/page';
-import { mountLampDesigner } from './lamp/designer';
-import { mountLitho } from './litho/page';
-import { mountShadow } from './shadow/page';
-import { mountRelief } from './relief/page';
-import { mountEdit } from './edit/page';
-import { mountTopo } from './topo/page';
 import { wallThickness, type Thickness } from './mesh/thickness';
 const escH = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -31,12 +15,25 @@ const fmt = (n: number, d = 0) => n.toLocaleString('de-DE', { maximumFractionDig
 
 // ---------- Menü ----------
 const menu = $('menu');
-for (const m of MODULES) {
-  const a = document.createElement('a');
-  a.href = '#' + m.id;
-  a.innerHTML = `<span>${m.icon}</span>${m.title}${m.ready ? '' : '<em>bald</em>'}`;
-  menu.appendChild(a);
+const byId = new Map(MODULES.map((m) => [m.id, m]));
+const grouped = new Set(MENU_GROUPS.flatMap((g) => g.ids));
+const groups = [...MENU_GROUPS, { title: 'Weitere', ids: MODULES.filter((m) => !grouped.has(m.id)).map((m) => m.id) }].filter((g) => g.ids.length);
+for (const g of groups) {
+  const h = document.createElement('div');
+  h.className = 'nav-group';
+  h.textContent = g.title;
+  menu.appendChild(h);
+  for (const id of g.ids) {
+    const m = byId.get(id);
+    if (!m) continue;
+    const a = document.createElement('a');
+    a.href = '#' + m.id;
+    a.innerHTML = `<span>${m.icon}</span>${m.title}${m.ready ? '' : '<em>bald</em>'}`;
+    menu.appendChild(a);
+  }
 }
+// Handy: Menü über ☰ ein- und ausklappen
+$('nav-toggle').onclick = () => document.body.classList.toggle('nav-open');
 // ---------- Eigenes Material (gilt in allen Modulen) ----------
 function renderMyMat() {
   const sel = $<HTMLSelectElement>('my-mat');
@@ -49,47 +46,62 @@ function renderMyMat() {
 $<HTMLSelectElement>('my-mat').onchange = (e) => store.setMaterial((e.target as HTMLSelectElement).value || null);
 store.on(renderMyMat);
 renderMyMat();
-const purpose = mountPurpose($('page-purpose'));
-const filament = mountFilament($('page-filament'), () => (location.hash = '#purpose'));
-const supports = mountSupports($('page-support'));
-const infill = mountInfill($('page-infill'));
-const klipper = mountKlipper($('page-klipper'));
-const generator = mountGenerator($('page-generator'));
-const slice = mountSlice($('page-slice'));
-const connect = mountConnect($('page-connect'));
-const lamp = mountLamp($('page-lamp'));
-const lampgen = mountLampDesigner($('page-lampgen'));
-const litho = mountLitho($('page-litho'));
-const shadow = mountShadow($('page-shadow'));
-const relief = mountRelief($('page-relief'));
-const edit = mountEdit($('page-edit'));
-const topo = mountTopo($('page-topo'));
-mountBuilder($('page-builder'), (c) => { klipper.apply(c); if (location.hash === '#klipper') klipper.refresh(); else location.hash = '#klipper'; });
+// ---------- Seiten: erst beim ersten Öffnen laden und aufbauen ----------
+// Jede Seite hat eine eigene 3D-Ansicht (WebGL). Browser erlauben nur ~16 gleichzeitig,
+// darum wird eine Seite erst gebaut, wenn sie zum ersten Mal geöffnet wird; ihr Code wird dann nachgeladen.
+interface Page { refresh?: () => void; apply?: (c: never) => void }
+type Loader = (root: HTMLElement) => Promise<Page>;
+const LOADERS: Record<string, Loader> = {
+  purpose: (r) => import('./purpose/page').then((m) => m.mountPurpose(r)),
+  filament: (r) => import('./filament/page').then((m) => m.mountFilament(r, () => (location.hash = '#purpose'))),
+  support: (r) => import('./supports/page').then((m) => m.mountSupports(r)),
+  infill: (r) => import('./infill/page').then((m) => m.mountInfill(r)),
+  klipper: (r) => import('./klipper/page').then((m) => m.mountKlipper(r)),
+  builder: (r) => import('./builder/page').then((m) => m.mountBuilder(r, async (c) => {
+    const k = (await pageOf('klipper')) as { apply: (c: unknown) => void; refresh: () => void };
+    k.apply(c); if (location.hash === '#klipper') k.refresh(); else location.hash = '#klipper';
+  })),
+  generator: (r) => import('./generator/page').then((m) => m.mountGenerator(r)),
+  slice: (r) => import('./slice/page').then((m) => m.mountSlice(r)),
+  connect: (r) => import('./connect/page').then((m) => m.mountConnect(r)),
+  lamp: (r) => import('./lamp/page').then((m) => m.mountLamp(r)),
+  lampgen: (r) => import('./lamp/designer').then((m) => m.mountLampDesigner(r)),
+  litho: (r) => import('./litho/page').then((m) => m.mountLitho(r)),
+  shadow: (r) => import('./shadow/page').then((m) => m.mountShadow(r)),
+  relief: (r) => import('./relief/page').then((m) => m.mountRelief(r)),
+  edit: (r) => import('./edit/page').then((m) => m.mountEdit(r)),
+  topo: (r) => import('./topo/page').then((m) => m.mountTopo(r)),
+};
+const mounted = new Map<string, Promise<Page>>();
+function pageOf(id: string): Promise<Page> {
+  let p = mounted.get(id);
+  if (!p) {
+    busy('Seite laden …');
+    p = LOADERS[id]($('page-' + id)).finally(() => busy());
+    p.catch((e) => { mounted.delete(id); $('page-' + id).innerHTML = `<div class="issue error">Seite konnte nicht geladen werden (${escH(String(e?.message ?? e))}). Bitte neu laden.</div>`; });
+    mounted.set(id, p);
+  }
+  return p;
+}
+/** Seite neu zeichnen, aber nur wenn sie schon aufgebaut ist */
+const refreshIfMounted = (id: string) => mounted.get(id)?.then((pg) => pg.refresh?.()).catch(() => {});
+
 let currentPage = '';
+const PAGES = ['repair', ...Object.keys(LOADERS)];
 function route() {
   const id = location.hash.slice(1) || 'repair';
   const mod = MODULES.find((m) => m.id === id) ?? MODULES[0];
   currentPage = mod.id;
   menu.querySelectorAll('a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === '#' + mod.id));
-  const pages = ['repair', 'purpose', 'filament', 'support', 'infill', 'klipper', 'builder', 'generator', 'slice', 'connect', 'edit', 'lamp', 'lampgen', 'topo', 'litho', 'shadow', 'relief'];
-  for (const p of pages) $('page-' + p).hidden = mod.id !== p;
+  document.body.classList.remove('nav-open');
+  $('nav-current').textContent = `${mod.icon} ${mod.title}`;
+  for (const p of PAGES) $('page-' + p).hidden = mod.id !== p;
   const soon = $('page-soon');
-  soon.hidden = pages.includes(mod.id);
-  if (mod.id === 'purpose') requestAnimationFrame(() => purpose.refresh());
-  if (mod.id === 'filament') filament.refresh();
-  if (mod.id === 'support') requestAnimationFrame(() => supports.refresh());
-  if (mod.id === 'infill') requestAnimationFrame(() => infill.refresh());
-  if (mod.id === 'klipper') klipper.refresh();
-  if (mod.id === 'slice') requestAnimationFrame(() => slice.refresh());
-  if (mod.id === 'connect') requestAnimationFrame(() => connect.refresh());
-  if (mod.id === 'lamp') requestAnimationFrame(() => lamp.refresh());
-  if (mod.id === 'lampgen') requestAnimationFrame(() => lampgen.refresh());
-  if (mod.id === 'litho') requestAnimationFrame(() => litho.refresh());
-  if (mod.id === 'shadow') requestAnimationFrame(() => shadow.refresh());
-  if (mod.id === 'relief') requestAnimationFrame(() => relief.refresh());
-  if (mod.id === 'edit') requestAnimationFrame(() => edit.refresh());
-  if (mod.id === 'topo') requestAnimationFrame(() => topo.refresh());
-  if (mod.id === 'generator') requestAnimationFrame(() => generator.refresh());
+  soon.hidden = PAGES.includes(mod.id);
+  if (LOADERS[mod.id]) {
+    const want = mod.id;
+    pageOf(want).then((pg) => { if (currentPage === want) requestAnimationFrame(() => pg.refresh?.()); }).catch(() => {});
+  }
   if (mod.id === 'repair') { printerSel.innerHTML = printerOptions(store.printer.id); viewer.setPlate(store.printer.volume); renderPanel(); }
   if (!mod.ready) soon.innerHTML = `<div class="soon"><div class="big">${mod.icon}</div><h2>${mod.title}</h2><p>${mod.desc}</p><h4>Geplant</h4><ul>${mod.plan.map((p) => `<li>${p}</li>`).join('')}</ul><p class="muted">Dieses Modul ist in Arbeit.</p></div>`;
 }
@@ -102,7 +114,16 @@ const viewer = new Viewer($('viewer'));
 const printer = () => store.printer;
 printerSel.onchange = () => { store.setPrinter(printerSel.value); viewer.setPlate(printer().volume); renderPanel(); };
 viewer.setPlate(printer().volume);
-store.on(() => { if (currentPage === 'purpose') purpose.refresh(); if (currentPage === 'support') supports.refresh(); if (currentPage === 'infill') infill.refresh(); if (currentPage === 'repair' && objects[current]) renderPanel(); if (currentPage === 'lamp') lamp.refresh(); });
+// Seiten, die mit dem gemeinsamen Modell arbeiten, zeichnen sich bei Änderungen neu
+const MODEL_PAGES = ['purpose', 'support', 'infill', 'lamp', 'edit', 'topo', 'connect', 'slice'];
+let lastModel = store.model;
+store.on(() => {
+  const changed = store.model !== lastModel; lastModel = store.model;
+  $('nav-model-name').textContent = store.model ? store.model.name : 'keins geladen';
+  $('nav-model-name').title = store.model ? `${store.model.name}${store.model.repaired ? ' (repariert/bearbeitet)' : ''}` : '';
+  if (['purpose', 'support', 'infill', 'lamp'].includes(currentPage) || (changed && MODEL_PAGES.includes(currentPage))) refreshIfMounted(currentPage);
+  if (currentPage === 'repair' && objects[current]) renderPanel();
+});
 
 // ---------- Worker ----------
 const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
@@ -162,6 +183,8 @@ async function loadFile(f: File) {
   worker.postMessage({ type: 'load', name: f.name, buffer: buf }, [buf]);
 }
 $<HTMLInputElement>('file').onchange = (e) => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) loadFile(f); };
+// „Laden“ in der Seitenleiste: geht von jeder Seite aus, man bleibt auf der Seite
+$<HTMLInputElement>('file-any').onchange = (e) => { const el = e.target as HTMLInputElement; const f = el.files?.[0]; if (f) loadFile(f); el.value = ''; };
 const vEl = $('viewer');
 vEl.ondragover = (e) => { e.preventDefault(); vEl.classList.add('over'); };
 vEl.ondragleave = () => vEl.classList.remove('over');

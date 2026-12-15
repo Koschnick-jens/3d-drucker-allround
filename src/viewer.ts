@@ -3,9 +3,21 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import type { IndexedMesh } from './mesh/types';
 
+/**
+ * Ein einziger WebGL-Renderer für alle Ansichten: Browser erlauben nur ~16 WebGL-Kontexte.
+ * Jede Ansicht hat eine eigene 2D-Zeichenfläche (für Maus und Größe); gezeichnet wird im
+ * gemeinsamen Renderer und das Bild hineinkopiert – nur solange die Ansicht sichtbar ist.
+ */
+let shared: THREE.WebGLRenderer | null = null;
+const sharedRenderer = () => {
+  if (!shared) { shared = new THREE.WebGLRenderer({ antialias: true }); shared.setPixelRatio(Math.min(devicePixelRatio, 2)); }
+  return shared;
+};
+
 /** 3D-Vorschau mit Druckbett, Z nach oben wie im Slicer. */
 export class Viewer {
-  private renderer: THREE.WebGLRenderer;
+  private renderer: { domElement: HTMLCanvasElement };
+  private ctx: CanvasRenderingContext2D;
   private scene = new THREE.Scene();
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
@@ -21,9 +33,11 @@ export class Viewer {
 
   constructor(private el: HTMLElement) {
     THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-    el.appendChild(this.renderer.domElement);
+    const cv = document.createElement('canvas');
+    cv.style.display = 'block';
+    this.renderer = { domElement: cv };
+    this.ctx = cv.getContext('2d')!;
+    el.appendChild(cv);
     this.scene.background = new THREE.Color(0x1d2127);
     this.camera = new THREE.PerspectiveCamera(40, 1, 1, 5000);
     this.camera.up.set(0, 0, 1);
@@ -37,15 +51,31 @@ export class Viewer {
     this.scene.add(dir, this.plate, this.model);
     new ResizeObserver(() => this.resize()).observe(el);
     this.resize();
-    const loop = () => { this.controls.update(); this.renderer.render(this.scene, this.camera); requestAnimationFrame(loop); };
+    const loop = () => { requestAnimationFrame(loop); this.draw(); };
     loop();
   }
 
   private resize() {
     const w = this.el.clientWidth, h = this.el.clientHeight || 1;
-    this.renderer.setSize(w, h);
+    const pr = Math.min(devicePixelRatio, 2), cv = this.renderer.domElement;
+    cv.width = Math.max(1, Math.round(w * pr)); cv.height = Math.max(1, Math.round(h * pr));
+    cv.style.width = w + 'px'; cv.style.height = h + 'px';
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+  }
+
+  /** Ein Bild zeichnen – verborgene Ansichten (andere Menüseite) rechnen nicht mit. */
+  private draw() {
+    const cv = this.renderer.domElement;
+    if (!cv.isConnected || cv.offsetParent === null || !this.el.clientWidth) return;
+    this.controls.update();
+    const r = sharedRenderer();
+    const w = this.el.clientWidth, h = this.el.clientHeight || 1;
+    const sz = r.getSize(new THREE.Vector2());
+    if (sz.x !== w || sz.y !== h) r.setSize(w, h, false);
+    r.render(this.scene, this.camera);
+    this.ctx.clearRect(0, 0, cv.width, cv.height);
+    this.ctx.drawImage(r.domElement, 0, 0, cv.width, cv.height);
   }
 
   /**

@@ -10,6 +10,8 @@ export interface TextParam { key: string; label: string; def: string }
 export interface ImgInput { bitmap: ImageBitmap; blob: Blob; depth?: { data: Uint8Array; width: number; height: number; channels: number } }
 export interface Gen {
   id: string; name: string; icon: string; desc: string; tip: string;
+  /** Gruppe in der Auswahl (nur Generatoren-Seite) */
+  group?: string;
   params: Param[]; text?: TextParam[];
   /** Generator braucht ein Foto; „relief“ zusätzlich die KI-Tiefenkarte. */
   image?: 'litho' | 'relief';
@@ -234,7 +236,7 @@ export const GENS: Gen[] = [
     } },
   // 10 Bodenplatten-Verbindungen einzeln: kleiner Testsockel + passende Platte
   ...PLATE_JOINS.map((j): Gen => ({
-    id: `join-${j.id}`, name: `Bodenverbindung: ${j.name}`, icon: j.icon,
+    id: `join-${j.id}`, name: `Bodenverbindung: ${j.name}`, icon: j.icon, group: 'Bodenverbindungen (Lampensockel)',
     desc: `Testsockel mit Hohlraum und passender Bodenplatte. ${j.tip}`,
     tip: joinText(j),
     params: [
@@ -254,3 +256,12 @@ export const GENS: Gen[] = [
     },
   })),
 ];
+
+// Gruppen für die Auswahl auf der Generatoren-Seite
+const GROUP_OF: Record<string, string> = {
+  box: 'Boxen & Halter', bracket: 'Boxen & Halter', plate: 'Boxen & Halter', clip: 'Boxen & Halter', foot: 'Boxen & Halter',
+  gear: 'Mechanik', bearing: 'Mechanik',
+  snap: 'Steck- & Klickverbindungen', pin: 'Steck- & Klickverbindungen', dovetail: 'Steck- & Klickverbindungen',
+  tol: 'Kalibrierung',
+};
+for (const g of GENS) g.group ??= GROUP_OF[g.id] ?? 'Weitere';
