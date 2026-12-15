@@ -25,7 +25,9 @@ ssh $HOST "if [ -d $DEST ]; then cp -a $DEST $DEST.bak-$TS && echo 'Sicherung: $
 tar -C "$SRC" --exclude='__pycache__' --exclude='*.pyc' -czf - . | ssh $HOST "tar -xzf - -C $DEST"
 echo "✓ Dateien in $DEST"
 
-ssh $HOST "cd $DEST && docker compose -f compose.yml up -d --build 2>&1 | tail -5 && sleep 4 && docker ps --filter name=koschi-topo --format '{{.Names}} {{.Status}}' && curl -s http://127.0.0.1:8090/health && echo"
+ssh $HOST "cd $DEST && docker compose -f compose.yml up -d --build 2>&1 | tail -5"
+echo "warte auf den Dienst (bis 90 s) …"
+ssh $HOST "for i in \$(seq 1 45); do curl -sf http://127.0.0.1:8090/health && echo && exit 0; sleep 2; done; docker ps --filter name=koschi-topo --format '{{.Names}} {{.Status}}'; docker logs --tail=20 koschi-topo; exit 1"
 echo "✓ Container läuft"
 
 echo "nginx eintragen (sudo-Passwort auf koschi):"
