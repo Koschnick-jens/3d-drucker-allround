@@ -531,3 +531,10 @@ beso (František Löffelmann) – GNU Lesser General Public License v3 – https
 Gmsh (C. Geuzaine, J.-F. Remacle) – GNU General Public License v2 oder später – https://gmsh.info/
   Wird als eigenständiges Programm auf dem Server aufgerufen (Debian-Paket gmsh).
 ----------------------------------------------------------------
+
+----------------------------------------------------------------------
+Marken
+----------------------------------------------------------------------
+Bambu Lab, Bambu Studio, MakerWorld und OrcaSlicer sind Marken bzw. Namen ihrer jeweiligen
+Inhaber. KoschiPrint ist nicht mit diesen Firmen verbunden; die Namen dienen nur der
+Beschreibung der Kompatibilität.
