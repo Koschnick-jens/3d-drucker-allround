@@ -38,7 +38,7 @@ export function mountTopo(root: HTMLElement) {
   let loads: Load[] = [{ id: 0, newton: 100, dir: 'normal' }];
   let activeLoad = 0;
   let nextLoad = 1;
-  const params = { material: 'petg', massRatio: 40, resolution: 'mittel', smooth: 20 };
+  const params = { material: 'petg', massRatio: 40, resolution: 'grob', smooth: 20 };
   let job: Job | null = null;
   let poll = 0;
   let result: IndexedMesh | null = null;
@@ -220,7 +220,7 @@ export function mountTopo(root: HTMLElement) {
       <h4>2. Einstellungen</h4>
       <label class="inline"><b>Werkstoff</b><select id="t-mat">${MATERIALS.map(([v, l]) => `<option value="${v}" ${v === params.material ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="inline"><b>Zielmasse</b><input type="range" id="t-mass" min="15" max="80" step="5" value="${params.massRatio}"><b>${params.massRatio} %</b></label>
-      <label class="inline"><b>Auflösung</b><select id="t-res"><option value="grob" ${params.resolution === 'grob' ? 'selected' : ''}>grob (schnell, ~1–3 min)</option><option value="mittel" ${params.resolution === 'mittel' ? 'selected' : ''}>mittel (~3–8 min)</option><option value="fein" ${params.resolution === 'fein' ? 'selected' : ''}>fein (~10–25 min)</option></select></label>
+      <label class="inline"><b>Auflösung</b><select id="t-res"><option value="grob" ${params.resolution === 'grob' ? 'selected' : ''}>grob (empfohlen, ~5–15 min)</option><option value="mittel" ${params.resolution === 'mittel' ? 'selected' : ''}>mittel (~20–60 min, viel Speicher)</option><option value="fein" ${params.resolution === 'fein' ? 'selected' : ''}>fein (über 1 h, nur kleine Teile)</option></select></label>
       <label class="inline"><b>Glättung</b><input type="range" id="t-smooth" min="0" max="60" step="5" value="${params.smooth}"><b>${params.smooth}</b></label>
       <h4>3. Optimieren</h4>
       ${statusHtml(canRun, nFixed > 0, nLoad.some((n) => n > 0), notReady)}

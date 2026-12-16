@@ -123,7 +123,21 @@ store.on(() => {
   $('nav-model-name').title = store.model ? `${store.model.name}${store.model.repaired ? ' (repariert/bearbeitet)' : ''}` : '';
   if (['purpose', 'support', 'infill', 'lamp'].includes(currentPage) || (changed && MODEL_PAGES.includes(currentPage))) refreshIfMounted(currentPage);
   if (currentPage === 'repair' && objects[current]) renderPanel();
+  adoptForeignModel();
 });
+
+/**
+ * Ein anderes Modul hat ein neues Modell übernommen (Topologie, Lampenbau, Editor …): auch „Prüfen & Reparieren“
+ * soll es zeigen, prüfen und reparieren können. Es kommt als weiterer Eintrag in die Auswahl und an den Worker.
+ */
+let adopting: IndexedMesh | null = null;
+function adoptForeignModel() {
+  const m = store.model;
+  if (!m || adopting === m.mesh) return;
+  if (objects.some((o) => o.mesh === m.mesh || o.fixed?.mesh === m.mesh)) return;
+  adopting = m.mesh;
+  worker.postMessage({ type: 'add', name: m.name, mesh: m.mesh });
+}
 
 // ---------- Worker ----------
 const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
@@ -158,6 +172,18 @@ worker.onmessage = (ev) => {
     }
     if (objects.length === 1) objects[0].name = fileName;
     current = 0; showFixed = false;
+    $('drop').hidden = true;
+    renderPlates();
+    update(true);
+  } else if (d.type === 'added') {
+    busy();
+    const m = store.model;
+    // gleiche Referenz wie im gemeinsamen Modell behalten, sonst würden alle Module das Modell als „neu“ sehen
+    const mesh = m && adopting && m.mesh === adopting ? m.mesh : d.mesh;
+    adopting = null;
+    const plate = objects[current]?.plate ?? 1;
+    objects.push({ name: d.name, mesh, report: d.report, plate, whole: false, label: `${d.name} (aus anderem Modul übernommen)` });
+    current = objects.length - 1; showFixed = false;
     $('drop').hidden = true;
     renderPlates();
     update(true);

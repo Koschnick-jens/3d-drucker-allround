@@ -112,10 +112,11 @@ Macht Funktionsteile leichter: Material wird dort entfernt, wo es nicht trägt. 
    - **🟢 Bleibt erhalten:** Bereiche, die nicht ausgedünnt werden dürfen (Bohrungen, Passflächen).
    - **✖ Radieren** entfernt Markierungen; „Lager/Erhalten löschen“, „Kraft entfernen“ setzen zurück.
 3. **2. Einstellungen** – Material und Ziel (wie viel Material übrig bleiben soll) wählen.
-4. **3. Optimieren** – Genauigkeit wählen: **grob** (~1–3 min), **mittel** (~3–8 min), **fein** (~10–25 min),
-   dann **„⚙️ Optimieren“**. **Abbrechen** ist jederzeit möglich.
+4. **3. Optimieren** – Genauigkeit wählen: **grob** (empfohlen, ~5–15 min), **mittel** (~20–60 min, braucht viel
+   Speicher), **fein** (über 1 h, nur kleine Teile). Immer zuerst mit **grob** rechnen. Dann **„⚙️ Optimieren“**. **Abbrechen** ist jederzeit möglich.
 5. Ergebnis mit **„Vorher / Nachher“** vergleichen, dann **STL / 3MF** herunterladen oder
-   **„Für alle Module übernehmen“**.
+   **„Für alle Module übernehmen“** – dann steht das Ergebnis auch unter **Prüfen & Reparieren** als eigener
+   Eintrag („aus anderem Modul übernommen“) zum Prüfen und Speichern bereit.
 
 Hinweis: Das Modell wird nur nach dem Klick auf „Optimieren“ übertragen und nach dem Abholen gelöscht
 (spätestens nach einer Stunde).

@@ -71,6 +71,11 @@ onmessage = async (ev: MessageEvent) => {
       }
       postMessage({ type: 'loaded', objects: out });
       getWasm(); // schon mal vorladen
+    } else if (d.type === 'add') {
+      // Modell aus einem anderen Modul (z. B. Topologie-Ergebnis) zum Prüfen und Reparieren aufnehmen
+      const mesh = weld(d.mesh as IndexedMesh);
+      originals.push({ name: d.name, mesh });
+      postMessage({ type: 'added', index: originals.length - 1, name: d.name, mesh: copy(mesh), report: analyze(mesh) });
     } else if (d.type === 'repair') {
       const wasm = await getWasm();
       const o = originals[d.index];
