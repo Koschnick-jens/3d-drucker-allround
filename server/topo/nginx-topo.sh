@@ -16,7 +16,10 @@ if grep -q 'location /koschiprint-api/topo/' "$CONF"; then
 fi
 grep -q 'auth_request' "$CONF" || { echo "In $CONF steht kein auth_request – ohne Login-Schutz trage ich nichts ein."; exit 1; }
 TS="$(date +%Y%m%d-%H%M%S)"
-cp -p "$CONF" "$CONF.bak-$TS"
+# Sicherung NICHT neben die Datei legen: nginx liest alles in sites-enabled/ – eine Kopie dort wäre ein doppelter Server
+BAKDIR=/etc/nginx/koschi-backups; mkdir -p "$BAKDIR"
+BAK="$BAKDIR/$(basename "$CONF").bak-$TS"
+cp -p "$CONF" "$BAK"
 python3 - "$CONF" <<'PY'
 import sys
 p = sys.argv[1]
@@ -43,19 +46,19 @@ if nginx -t 2>&1 && systemctl reload nginx; then
   # Ist der Eintrag wirklich in der laufenden Konfiguration? (Die Login-Weiterleitung allein beweist das nicht.)
   if ! nginx -T 2>/dev/null | grep -q 'location /koschiprint-api/topo/'; then
     echo "✗ nginx hat den Eintrag nicht übernommen (falsche Datei?) – nehme die Änderung zurück."
-    cp -p "$CONF.bak-$TS" "$CONF"; nginx -t && systemctl reload nginx
+    cp -p "$BAK" "$CONF"; nginx -t && systemctl reload nginx
     exit 1
   fi
   code="$(curl -sk -o /dev/null -w '%{http_code}' -H 'Host: koschi-tester.de' https://127.0.0.1/koschiprint-api/topo/health)"
   if [ "$code" = 200 ]; then
     echo "✗ /koschiprint-api/topo/ ist OHNE Login erreichbar – nehme die Änderung zurück."
-    cp -p "$CONF.bak-$TS" "$CONF"; nginx -t && systemctl reload nginx
+    cp -p "$BAK" "$CONF"; nginx -t && systemctl reload nginx
     exit 1
   fi
-  echo "✓ eingetragen und nginx neu geladen (Sicherung: $CONF.bak-$TS)"
+  echo "✓ eingetragen und nginx neu geladen (Sicherung: $BAK)"
   echo "  Ohne Login: $code (erwartet 401 oder Weiterleitung zum Login)"
 else
-  cp -p "$CONF.bak-$TS" "$CONF"; nginx -t || true
+  cp -p "$BAK" "$CONF"; nginx -t || true
   echo "✗ nginx-Prüfung fehlgeschlagen – alte Konfiguration wiederhergestellt."
   exit 1
 fi
