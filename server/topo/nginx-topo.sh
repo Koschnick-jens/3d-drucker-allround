@@ -8,6 +8,11 @@ set -euo pipefail
 CONF="$(readlink -f /etc/nginx/sites-enabled/koschi-tester.de 2>/dev/null || true)"
 [ -n "$CONF" ] || CONF=/etc/nginx/sites-available/koschi-tester.de
 echo "Aktive nginx-Datei: $CONF"
+# Alte Sicherungen aus sites-enabled/ räumen (nginx würde sie als doppelten Server lesen)
+BAKDIR=/etc/nginx/koschi-backups
+if ls /etc/nginx/sites-enabled/*.bak-* >/dev/null 2>&1; then
+  [ "$(id -u)" = 0 ] && { mkdir -p "$BAKDIR"; mv /etc/nginx/sites-enabled/*.bak-* "$BAKDIR/"; echo "Alte Sicherungen aus sites-enabled nach $BAKDIR verschoben."; }
+fi
 [ "$(id -u)" = 0 ] || { echo "Bitte mit sudo starten: sudo bash $0"; exit 1; }
 [ -f "$CONF" ] || { echo "$CONF nicht gefunden."; exit 1; }
 if grep -q 'location /koschiprint-api/topo/' "$CONF"; then
@@ -17,7 +22,7 @@ fi
 grep -q 'auth_request' "$CONF" || { echo "In $CONF steht kein auth_request – ohne Login-Schutz trage ich nichts ein."; exit 1; }
 TS="$(date +%Y%m%d-%H%M%S)"
 # Sicherung NICHT neben die Datei legen: nginx liest alles in sites-enabled/ – eine Kopie dort wäre ein doppelter Server
-BAKDIR=/etc/nginx/koschi-backups; mkdir -p "$BAKDIR"
+mkdir -p "$BAKDIR"
 BAK="$BAKDIR/$(basename "$CONF").bak-$TS"
 cp -p "$CONF" "$BAK"
 python3 - "$CONF" <<'PY'
