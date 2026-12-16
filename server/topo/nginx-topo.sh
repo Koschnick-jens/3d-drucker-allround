@@ -4,6 +4,7 @@
 # Sichert die nginx-Konfiguration, prüft sie, rollt bei Fehlern zurück und prüft, dass ohne Login nichts geht.
 # Aufruf auf koschi:   sudo bash /opt/home-server/koschi-topo/nginx-topo.sh
 set -euo pipefail
+[ "$(id -u)" = 0 ] || { echo "Bitte mit sudo starten: sudo bash $0"; exit 1; }
 # Die Datei, die nginx wirklich liest: sites-enabled (kann ein Verweis auf sites-available oder eine eigene Kopie sein)
 CONF="$(readlink -f /etc/nginx/sites-enabled/koschi-tester.de 2>/dev/null || true)"
 [ -n "$CONF" ] || CONF=/etc/nginx/sites-available/koschi-tester.de
@@ -13,7 +14,6 @@ BAKDIR=/etc/nginx/koschi-backups
 if ls /etc/nginx/sites-enabled/*.bak-* >/dev/null 2>&1; then
   [ "$(id -u)" = 0 ] && { mkdir -p "$BAKDIR"; mv /etc/nginx/sites-enabled/*.bak-* "$BAKDIR/"; echo "Alte Sicherungen aus sites-enabled nach $BAKDIR verschoben."; }
 fi
-[ "$(id -u)" = 0 ] || { echo "Bitte mit sudo starten: sudo bash $0"; exit 1; }
 [ -f "$CONF" ] || { echo "$CONF nicht gefunden."; exit 1; }
 if grep -q 'location /koschiprint-api/topo/' "$CONF"; then
   if nginx -T 2>/dev/null | grep -q 'location /koschiprint-api/topo/'; then echo "Schon eingetragen und aktiv – nichts zu tun."; exit 0; fi

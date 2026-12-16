@@ -15,7 +15,7 @@ services:
       TOPO_TTL: "3600"
       TOPO_MAX_QUEUE: "5"
     tmpfs:
-      - /data:size=2g,uid=10090,mode=0700   # Aufträge nur im RAM, nach Neustart weg
+      - /data:size=512m,uid=10090,mode=0700   # Aufträge nur im RAM, nach Neustart weg (zählt zum mem_limit)
       - /tmp:size=256m
     cpus: 2
     cpu_shares: 256         # niedrige Priorität: Gateway, Login usw. gehen vor
