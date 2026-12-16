@@ -118,6 +118,9 @@ def run(cmd, cwd, log, timeout, env=None, cancel=None):
         finally:
             if p.poll() is None:
                 os.killpg(p.pid, signal.SIGKILL)
+    # Vom System beendet (SIGKILL = meist Speichergrenze des Containers erreicht)
+    if p.returncode in (-9, 137):
+        raise JobError("Zu wenig Arbeitsspeicher auf dem Server fuer diese Aufloesung. Bitte mit Aufloesung \"grob\" erneut versuchen.")
     return p.returncode
 
 

@@ -18,7 +18,14 @@ services:
       - /data:size=2g,uid=10090,mode=0700   # Aufträge nur im RAM, nach Neustart weg
       - /tmp:size=256m
     cpus: 2
-    mem_limit: 3g
+    cpu_shares: 256         # niedrige Priorität: Gateway, Login usw. gehen vor
+    # Kein Swap für den Container: ein zu großer Auftrag bricht mit Meldung ab, statt den ganzen Server ins
+    # Auslagern zu treiben (16.12.2026: Swap voll, Last 92, koschi-tester.de 502). Ohne memswap_limit erlaubt Docker
+    # zusätzlich noch einmal so viel Swap wie RAM.
+    mem_limit: 2500m
+    memswap_limit: 2500m
+    oom_score_adj: 500      # wird es knapp, trifft es zuerst diese Rechnung und nicht andere Dienste
+    pids_limit: 128
     read_only: true
     security_opt:
       - no-new-privileges:true
