@@ -4,10 +4,16 @@
 # Sichert die nginx-Konfiguration, prüft sie, rollt bei Fehlern zurück und prüft, dass ohne Login nichts geht.
 # Aufruf auf koschi:   sudo bash /opt/home-server/koschi-topo/nginx-topo.sh
 set -euo pipefail
-CONF=/etc/nginx/sites-available/koschi-tester.de
+# Die Datei, die nginx wirklich liest: sites-enabled (kann ein Verweis auf sites-available oder eine eigene Kopie sein)
+CONF="$(readlink -f /etc/nginx/sites-enabled/koschi-tester.de 2>/dev/null || true)"
+[ -n "$CONF" ] || CONF=/etc/nginx/sites-available/koschi-tester.de
+echo "Aktive nginx-Datei: $CONF"
 [ "$(id -u)" = 0 ] || { echo "Bitte mit sudo starten: sudo bash $0"; exit 1; }
 [ -f "$CONF" ] || { echo "$CONF nicht gefunden."; exit 1; }
-if grep -q 'location /koschiprint-api/topo/' "$CONF"; then echo "Schon eingetragen – nichts zu tun."; exit 0; fi
+if grep -q 'location /koschiprint-api/topo/' "$CONF"; then
+  if nginx -T 2>/dev/null | grep -q 'location /koschiprint-api/topo/'; then echo "Schon eingetragen und aktiv – nichts zu tun."; exit 0; fi
+  echo "In $CONF eingetragen, aber nginx hat es noch nicht geladen – lade neu."; nginx -t && systemctl reload nginx; exit 0
+fi
 grep -q 'auth_request' "$CONF" || { echo "In $CONF steht kein auth_request – ohne Login-Schutz trage ich nichts ein."; exit 1; }
 TS="$(date +%Y%m%d-%H%M%S)"
 cp -p "$CONF" "$CONF.bak-$TS"
@@ -34,6 +40,12 @@ block = """    # --- KoschiPrint Topologie-Optimierung (Docker koschi-topo, nur 
 open(p, "w").write(s.replace(anchor, block + anchor))
 PY
 if nginx -t 2>&1 && systemctl reload nginx; then
+  # Ist der Eintrag wirklich in der laufenden Konfiguration? (Die Login-Weiterleitung allein beweist das nicht.)
+  if ! nginx -T 2>/dev/null | grep -q 'location /koschiprint-api/topo/'; then
+    echo "✗ nginx hat den Eintrag nicht übernommen (falsche Datei?) – nehme die Änderung zurück."
+    cp -p "$CONF.bak-$TS" "$CONF"; nginx -t && systemctl reload nginx
+    exit 1
+  fi
   code="$(curl -sk -o /dev/null -w '%{http_code}' -H 'Host: koschi-tester.de' https://127.0.0.1/koschiprint-api/topo/health)"
   if [ "$code" = 200 ]; then
     echo "✗ /koschiprint-api/topo/ ist OHNE Login erreichbar – nehme die Änderung zurück."
