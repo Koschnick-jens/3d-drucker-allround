@@ -43,6 +43,7 @@ MATERIALS = {
     "placf": ("PLA-CF", 5000.0, 0.35, 25.0),
     "pctg": ("PCTG", 2000.0, 0.38, 20.0),
 }
+KEEP_ZONE = float(os.environ.get("TOPO_KEEP_ZONE", "0.5"))  # Schutzstreifen um markierte Flaechen, in Elementgroessen
 RESOLUTION = {"grob": 28.0, "mittel": 40.0, "fein": 55.0}  # Teile der Bauteildiagonale
 
 
@@ -328,13 +329,14 @@ def build_model(job, tris, marks, params, nodes, elems, h):
                 v = cload.setdefault(n, [0.0, 0.0, 0.0])
                 for i in range(3):
                     v[i] += ld["force"][i] * a / total / 3.0
-    # Erhaltene Bereiche: Elemente an markierten Flaechen und alle Elemente innerhalb 1,5 h davon
+    # Erhaltene Bereiche: Elemente an markierten Flaechen und alle Elemente innerhalb KEEP_ZONE * h davon.
+    # Frueher 1,5 h: bei schlanken Teilen (z. B. Fachwerkstreben) war damit fast alles geschuetzt.
     cen_el = np.array([np.mean([xyz(int(n)) for n in el[:4]], axis=0) for el in elems])
     keep = np.zeros(len(elems), dtype=bool)
     keep[list(set(keep_seed))] = True
     seeds = cen_el[keep]
     if len(seeds):
-        cell = 1.5 * h
+        cell = KEEP_ZONE * h
         grid = {}
         for i, k in enumerate(map(tuple, np.floor(seeds / cell).astype(np.int64))):
             grid.setdefault(k, []).append(i)
