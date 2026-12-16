@@ -168,8 +168,8 @@ export function mountTopo(root: HTMLElement) {
       const st = job.state === 'queued' ? (job.position ? `Wartet in der Warteschlange (Platz ${job.position}) …` : 'Verbinde …') : esc(pg.phase);
       const pct = Math.round(pg.frac * 100);
       const time = `läuft seit ${fmtDuration(pg.elapsed)}${pg.remaining != null ? ` · noch ca. ${fmtDuration(pg.remaining)}` : job.state === 'running' ? ' · Restzeit wird nach den ersten Iterationen geschätzt' : ''}`;
-      return `<div class="topo-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="Fortschritt der Optimierung">
-          <div class="tp-head"><span class="spinner inline"></span> <b>${st}</b><span class="tp-pct">${pct} %</span></div>
+      return `<div class="topo-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-valuetext="${st}, ${pct} %${pg.remaining != null ? `, noch ca. ${fmtDuration(pg.remaining)}` : ''}" aria-label="Fortschritt der Optimierung">
+          <div class="tp-head"><span class="spinner inline" aria-hidden="true"></span> <b>${st}</b><span class="tp-pct">${pct} %</span></div>
           <div class="tp-bar"><div class="tp-fill" style="width:${pct}%"></div></div>
           <div class="tp-meta muted">${time}${job.elements ? ` · ${fmt(job.elements)} Elemente` : ''}</div>
         </div><button class="btn" id="t-cancel">Abbrechen</button>`;
