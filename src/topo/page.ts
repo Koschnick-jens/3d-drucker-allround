@@ -166,6 +166,8 @@ export function mountTopo(root: HTMLElement) {
       return `<div class="issue warn"><span class="spinner inline"></span> ${st}</div><button class="btn" id="t-cancel">Abbrechen</button>`;
     }
     let h = mesh ? `<button class="btn primary" id="t-run" ${canRun ? '' : 'disabled'}>⚙️ Optimieren (CalculiX + beso + Glätten)</button>` : '';
+    // Fehler auch hier zeigen – oben im Panel sieht man sie nicht, wenn man unten beim Knopf ist
+    if (msg && msgLevel === 'error') h += `<div class="issue error">${msg}</div>`;
     if (mesh && !canRun && !notReady) h += `<p class="muted">${hasFixed ? '' : 'Es fehlt noch ein Lager. '}${hasLoad ? '' : 'Es fehlt noch eine Kraft.'}</p>`;
     const r = job?.result as Record<string, number | string> | null | undefined;
     if (result && r) {
@@ -264,6 +266,7 @@ export function mountTopo(root: HTMLElement) {
 
   async function errorText(r: Response) {
     if (r.status === 401) return 'Bitte bei koschi-tester.de anmelden – die Optimierung läuft auf dem Server und braucht ein Konto.';
+    if (r.status === 404 || r.status === 502 || r.status === 503 || r.status === 504) return `Der Optimierungsdienst auf dem Server ist gerade nicht erreichbar (Fehler ${r.status}). Bitte später noch einmal versuchen.`;
     try { return esc(String((await r.json()).error ?? `Fehler ${r.status}`)); } catch { return `Der Server antwortet nicht richtig (Fehler ${r.status}).`; }
   }
 
