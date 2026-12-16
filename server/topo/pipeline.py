@@ -131,30 +131,56 @@ def mesh_part(job, tris, resolution, log, cancel):
     if diag <= 0:
         raise JobError("Das Modell hat keine Ausdehnung.")
     h = diag / RESOLUTION[resolution]
-    geo = os.path.join(job, "mesh.geo")
-    with open(geo, "w") as f:
-        f.write('Merge "input.stl";\n'
-                "ClassifySurfaces{40*Pi/180, 1, 1, Pi};\n"
-                "CreateGeometry;\n"
-                "Surface Loop(1) = Surface{:};\n"
-                "Volume(1) = {1};\n"
-                'Physical Volume("part") = {1};\n'
-                "Mesh.MeshSizeMax = %g;\n"
-                "Mesh.MeshSizeMin = %g;\n"
-                "Mesh.MeshSizeFromCurvature = 0;\n"
-                "Mesh.ElementOrder = 2;\n"
-                "Mesh.SecondOrderLinear = 1;\n"
-                "Mesh.Optimize = 1;\n"
-                "Mesh.SaveAll = 0;\n" % (h, h / 3.0))
-    rc = run([GMSH, "-3", "mesh.geo", "-format", "inp", "-o", "mesh.inp", "-nt", str(CPU)], job, log, 600, cancel=cancel)
-    if rc != 0 or not os.path.exists(os.path.join(job, "mesh.inp")):
-        raise JobError("Das Modell liess sich nicht vernetzen. Ist es geschlossen (wasserdicht)? Vorher „Pruefen & Reparieren“ nutzen.")
+    opts = ("Mesh.MeshSizeMax = %g;\n"
+            "Mesh.MeshSizeMin = %g;\n"
+            "Mesh.MeshSizeFromCurvature = 0;\n"
+            "Mesh.ElementOrder = 2;\n"
+            "Mesh.SecondOrderLinear = 1;\n"
+            "Mesh.Optimize = 1;\n"
+            "Mesh.SaveAll = 0;\n" % (h, h / 3.0))
+    body = ("Surface Loop(1) = Surface{:};\n"
+            "Volume(1) = {1};\n"
+            'Physical Volume("part") = {1};\n')
+    # 1. Versuch: Oberflaeche neu vernetzen (gleichmaessige Elemente).
+    # 2. Versuch: Dreiecke der STL unveraendert als Rand nehmen. Hilft, wenn die
+    #    Neuvernetzung an duennen Splittern oder fast gleichen Flaechen scheitert.
+    variants = [("mesh.geo", 'Merge "input.stl";\nClassifySurfaces{40*Pi/180, 1, 1, Pi};\nCreateGeometry;\n'),
+                ("mesh-direkt.geo", 'Merge "input.stl";\n')]
+    out = os.path.join(job, "mesh.inp")
+    for name, head in variants:
+        with open(os.path.join(job, name), "w") as f:
+            f.write(head + body + opts)
+        if os.path.exists(out):
+            os.remove(out)
+        rc = run([GMSH, "-3", name, "-format", "inp", "-o", "mesh.inp", "-nt", str(CPU)], job, log, 600, cancel=cancel)
+        if rc == 0 and os.path.exists(out) and os.path.getsize(out) > 0 and read_mesh_inp(out)[1].size:
+            break
+        with open(log, "a") as lf:
+            lf.write("\n[pipeline] Vernetzung mit %s fehlgeschlagen (rc=%s)\n" % (name, rc))
+    if rc != 0 or not os.path.exists(out):
+        raise JobError("Das Modell liess sich nicht vernetzen. Meist liegen Flaechen ohne Dicke oder sich ueberschneidende Flaechen im Modell (oft an Bohrungen). Vorher „Pruefen & Reparieren“ nutzen oder das Teil im CAD neu exportieren.")
     nodes, elems = read_mesh_inp(os.path.join(job, "mesh.inp"))
+    elems = drop_flat_elements(nodes, elems, h, log)
     if len(elems) == 0:
         raise JobError("gmsh hat kein Volumennetz erzeugt. Ist das Modell geschlossen (wasserdicht)?")
     if len(elems) > MAX_ELEMENTS:
         raise JobError("Zu viele Elemente (%d). Bitte eine groebere Aufloesung waehlen." % len(elems))
     return nodes, elems, h
+
+
+def drop_flat_elements(nodes, elems, h, log):
+    """Entfernt Tetraeder ohne Volumen (aus sehr schmalen STL-Dreiecken am Rand).
+    CalculiX bricht an ihnen mit "nonpositive jacobian" ab; tragen koennen sie nichts."""
+    if len(elems) == 0:
+        return elems
+    xyz = lambda k: np.array([nodes[int(n)] for n in elems[:, k]])
+    a, b, c, d = xyz(0), xyz(1), xyz(2), xyz(3)
+    vol = np.einsum("ij,ij->i", b - a, np.cross(c - a, d - a)) / 6.0
+    ok = vol > 1e-6 * h ** 3
+    if not ok.all():
+        with open(log, "a") as lf:
+            lf.write("\n[pipeline] %d flache Elemente entfernt\n" % int((~ok).sum()))
+    return elems[ok]
 
 
 def read_mesh_inp(path):
