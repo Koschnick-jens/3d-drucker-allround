@@ -43,7 +43,14 @@ MATERIALS = {
     "placf": ("PLA-CF", 5000.0, 0.35, 25.0),
     "pctg": ("PCTG", 2000.0, 0.38, 20.0),
 }
-KEEP_ZONE = float(os.environ.get("TOPO_KEEP_ZONE", "0.5"))  # Schutzstreifen um markierte Flaechen, in Elementgroessen
+def _keep_zone():
+    try:
+        return min(3.0, max(0.1, float(os.environ.get("TOPO_KEEP_ZONE", "0.5"))))
+    except ValueError:
+        return 0.5
+
+
+KEEP_ZONE = _keep_zone()  # Schutzstreifen um markierte Flaechen, in Elementgroessen
 RESOLUTION = {"grob": 28.0, "mittel": 40.0, "fein": 55.0}  # Teile der Bauteildiagonale
 
 
