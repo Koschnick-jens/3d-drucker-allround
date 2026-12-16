@@ -1,3 +1,4 @@
+import { estimate, fmtDuration, type Timing } from './progress';
 import { store } from '../state';
 import { Viewer } from '../viewer';
 import { triNeighbors, triNormals, grow } from '../edit/ops';
@@ -40,6 +41,8 @@ export function mountTopo(root: HTMLElement) {
   let nextLoad = 1;
   const params = { material: 'petg', massRatio: 40, resolution: 'grob', smooth: 20 };
   let job: Job | null = null;
+  /** Zeitpunkte für die Fortschrittsanzeige und die Zielmasse, mit der der Auftrag gestartet wurde */
+  let timing: Timing | null = null, jobTarget = 40;
   let poll = 0;
   let result: IndexedMesh | null = null;
   let showResult = false;
@@ -161,9 +164,15 @@ export function mountTopo(root: HTMLElement) {
   /** Laufender Auftrag, Startknopf und Ergebnis. */
   function statusHtml(canRun: boolean, hasFixed: boolean, hasLoad: boolean, notReady: boolean) {
     if (job && busy()) {
-      const st = job.state === 'queued' ? (job.position ? `Wartet in der Warteschlange (Platz ${job.position}) …` : 'Verbinde …')
-        : `${esc(job.step)}${job.iteration ? ` – Iteration ${job.iteration}` : ''}${job.elements ? ` · ${fmt(job.elements)} Elemente` : ''}`;
-      return `<div class="issue warn"><span class="spinner inline"></span> ${st}</div><button class="btn" id="t-cancel">Abbrechen</button>`;
+      const pg = estimate(job.state, job.step, job.iteration ?? 0, jobTarget, timing ?? { start: Date.now() }, Date.now());
+      const st = job.state === 'queued' ? (job.position ? `Wartet in der Warteschlange (Platz ${job.position}) …` : 'Verbinde …') : esc(pg.phase);
+      const pct = Math.round(pg.frac * 100);
+      const time = `läuft seit ${fmtDuration(pg.elapsed)}${pg.remaining != null ? ` · noch ca. ${fmtDuration(pg.remaining)}` : job.state === 'running' ? ' · Restzeit wird nach den ersten Iterationen geschätzt' : ''}`;
+      return `<div class="topo-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="Fortschritt der Optimierung">
+          <div class="tp-head"><span class="spinner inline"></span> <b>${st}</b><span class="tp-pct">${pct} %</span></div>
+          <div class="tp-bar"><div class="tp-fill" style="width:${pct}%"></div></div>
+          <div class="tp-meta muted">${time}${job.elements ? ` · ${fmt(job.elements)} Elemente` : ''}</div>
+        </div><button class="btn" id="t-cancel">Abbrechen</button>`;
     }
     let h = mesh ? `<button class="btn primary" id="t-run" ${canRun ? '' : 'disabled'}>⚙️ Optimieren (CalculiX + beso + Glätten)</button>` : '';
     // Fehler auch hier zeigen – oben im Panel sieht man sie nicht, wenn man unten beim Knopf ist
@@ -287,6 +296,7 @@ export function mountTopo(root: HTMLElement) {
       const r = await api('/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stl: btoa(bin), marks, params: { ...params, massRatio: params.massRatio / 100 } }) });
       if (!r.ok) { say(await errorText(r), 'error'); panel(); return; }
       job = await r.json();
+      timing = { start: Date.now() }; jobTarget = params.massRatio;
       remember(job!.id);
       panel();
       schedule();
@@ -304,6 +314,11 @@ export function mountTopo(root: HTMLElement) {
       const r = await api(`/jobs/${job.id}`);
       if (!r.ok) { say(await errorText(r), 'error'); job = null; remember(null); panel(); return; }
       job = await r.json();
+      // Fortschritt: Zeitpunkte der Iterationen merken (für die Restzeit)
+      const now = Date.now();
+      if (!timing) { timing = { start: now }; jobTarget = params.massRatio; }
+      const it = job!.iteration ?? 0;
+      if (it > 0) { if (!timing.firstIt) timing.firstIt = { it, t: now }; if (!timing.lastIt || it > timing.lastIt.it) timing.lastIt = { it, t: now }; }
     } catch { schedule(); return; }
     if (job!.state === 'done') {
       const r = await api(`/jobs/${job!.id}/result.stl`);

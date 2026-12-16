@@ -113,7 +113,8 @@ Macht Funktionsteile leichter: Material wird dort entfernt, wo es nicht trägt. 
    - **✖ Radieren** entfernt Markierungen; „Lager/Erhalten löschen“, „Kraft entfernen“ setzen zurück.
 3. **2. Einstellungen** – Material und Ziel (wie viel Material übrig bleiben soll) wählen.
 4. **3. Optimieren** – Genauigkeit wählen: **grob** (empfohlen, ~5–15 min), **mittel** (~20–60 min, braucht viel
-   Speicher), **fein** (über 1 h, nur kleine Teile). Immer zuerst mit **grob** rechnen. Dann **„⚙️ Optimieren“**. **Abbrechen** ist jederzeit möglich.
+   Speicher), **fein** (über 1 h, nur kleine Teile). Immer zuerst mit **grob** rechnen. Dann **„⚙️ Optimieren“**. Ein **Fortschrittsbalken** zeigt Arbeitsschritt, Iteration
+   (z. B. „Iteration 26 von ca. 51“), Prozent, Laufzeit und – nach den ersten Iterationen – die geschätzte Restzeit. **Abbrechen** ist jederzeit möglich.
 5. Ergebnis mit **„Vorher / Nachher“** vergleichen, dann **STL / 3MF** herunterladen oder
    **„Für alle Module übernehmen“** – dann steht das Ergebnis auch unter **Prüfen & Reparieren** als eigener
    Eintrag („aus anderem Modul übernommen“) zum Prüfen und Speichern bereit.
