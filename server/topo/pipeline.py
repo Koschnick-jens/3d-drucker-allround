@@ -77,8 +77,18 @@ def validate(params, marks, n_tris):
         if not isinstance(x, list) or not all(isinstance(t, int) and 0 <= t < n_tris for t in x):
             raise JobError("Ungueltige Markierung.")
         return sorted(set(x))
+    def ring_list(x):
+        # Unterlegscheiben-Ringe: [Mitte xyz, Achse xyz, Innenradius, Aussenradius]
+        if x is None:
+            return []
+        if not isinstance(x, list) or len(x) > 64 or not all(
+                isinstance(r, list) and len(r) == 8 and all(isinstance(v, (int, float)) and math.isfinite(v) for v in r)
+                and 0 <= r[6] < r[7] <= 1e4 and math.sqrt(r[3] ** 2 + r[4] ** 2 + r[5] ** 2) > 1e-6 for r in x):
+            raise JobError("Ungueltige Markierung.")
+        return [[float(v) for v in r] for r in x]
     keep = tri_list(marks.get("keep", []))
     fixed = tri_list(marks.get("fixed", []))
+    fixed_rings = ring_list(marks.get("fixedRings"))
     loads = []
     for ld in marks.get("loads", []):
         f = ld.get("force")
@@ -86,7 +96,7 @@ def validate(params, marks, n_tris):
             raise JobError("Ungueltige Kraft.")
         if math.sqrt(sum(v * v for v in f)) > 1e6:
             raise JobError("Kraft zu gross (hoechstens 1 000 000 N).")
-        loads.append({"tris": tri_list(ld.get("tris", [])), "force": [float(v) for v in f]})
+        loads.append({"tris": tri_list(ld.get("tris", [])), "force": [float(v) for v in f], "rings": ring_list(ld.get("rings"))})
     if not fixed:
         raise JobError("Bitte mindestens eine Flaeche als fest (Lager) markieren.")
     if not any(ld["tris"] and any(ld["force"]) for ld in loads):
@@ -103,7 +113,7 @@ def validate(params, marks, n_tris):
     smooth = int(params.get("smooth", 20))
     if not 0 <= smooth <= 100:
         raise JobError("Glaettung muss zwischen 0 und 100 liegen.")
-    return {"keep": keep, "fixed": fixed, "loads": loads}, {"material": mat, "resolution": res, "massRatio": mass, "smooth": smooth}
+    return {"keep": keep, "fixed": fixed, "fixedRings": fixed_rings, "loads": loads}, {"material": mat, "resolution": res, "massRatio": mass, "smooth": smooth}
 
 
 # ---------------------------------------------------------------- Prozesse
@@ -305,12 +315,28 @@ def build_model(job, tris, marks, params, nodes, elems, h):
     for t in marks["fixed"]:
         tag[t] = -1
 
+    # Ringe (Unterlegscheiben um Bohrungen): Randflaechen auf der Muendungsebene im Ring, quer zur Achse
+    face_tag = np.array([tag[t] if t >= 0 else 0 for t in owner], dtype=np.int64)
+    ring_sets = [(-1, marks.get("fixedRings", []))] + [(2 + k, ld.get("rings", [])) for k, ld in enumerate(marks["loads"])]
+    if any(r for _, r in ring_sets):
+        normals = []
+        for f in faces:
+            a, b, c = (np.array(xyz(n)) for n in f[1])
+            nv = np.cross(b - a, c - a)
+            normals.append(nv / (np.linalg.norm(nv) or 1.0))
+        normals = np.array(normals)
+        for g, rings in ring_sets:
+            for r in rings:
+                cen, ax = np.array(r[:3]), np.array(r[3:6]) / np.linalg.norm(r[3:6])
+                d = centers - cen
+                along = d @ ax
+                radial = np.linalg.norm(d - np.outer(along, ax), axis=1)
+                hit = (np.abs(along) < 0.35 * h) & (radial >= 0.9 * r[6]) & (radial <= r[7]) & (np.abs(normals @ ax) > 0.9)
+                face_tag[hit] = np.where(face_tag[hit] == -1, -1, g)
+
     fixed_nodes, keep_seed = set(), []
     load_faces = [[] for _ in marks["loads"]]
-    for f, tri in zip(faces, owner):
-        if tri < 0:
-            continue
-        g = tag[tri]
+    for f, g in zip(faces, face_tag):
         if g == 0:
             continue
         keep_seed.append(f[0])

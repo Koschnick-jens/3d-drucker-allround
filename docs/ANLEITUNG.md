@@ -105,7 +105,12 @@ Macht Funktionsteile leichter: Material wird dort entfernt, wo es nicht trägt. 
 (CalculiX + beso) und liefert eine geglättete STL.
 
 1. Funktionsteil in **Prüfen & Reparieren** laden (muss wasserdicht sein).
-2. **1. Markieren** – Pinsel wählen und auf das Modell malen (Pinselgröße mit „Pinsel (Radius)“):
+2. **1. Markieren** – am schnellsten mit **„🪄 Flächen automatisch erkennen“**: KoschiPrint sucht Bohrungen,
+   Zapfen und Außenflächen, fasst Lochbilder zu Befestigungen zusammen und setzt den besten Vorschlag
+   (Lager, Kraft mit Richtung, übrige Bohrungen bleiben erhalten). Unter **„Vorschlag“** stehen weitere Varianten
+   (andere Seite fest, andere Kraftrichtung). Lager und Kraft wirken zusätzlich auf einen Ring um die Bohrungen –
+   wie eine Unterlegscheibe. Den **Betrag der Kraft** immer selbst prüfen (vorgegeben sind 100 N).
+   Von Hand: Pinsel wählen und auf das Modell malen (Pinselgröße mit „Pinsel (Radius)“):
    - **🔵 Lager (fest):** wo das Teil befestigt ist (Schraubenlöcher, Auflage).
    - **🔴 Kraft:** wo die Last angreift; Richtung und Größe einstellen. Mit **„+ weitere Kraft“** mehrere Lasten.
      Auswahl „ebene Fläche“ oder „gewölbte Fläche bis zur Kante (z. B. Bohrung)“.

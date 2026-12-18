@@ -1,4 +1,5 @@
 import { estimate, fmtDuration, type Timing } from './progress';
+import { propose, type Proposal } from './auto';
 import { store } from '../state';
 import { Viewer } from '../viewer';
 import { triNeighbors, triNormals, grow } from '../edit/ops';
@@ -48,6 +49,10 @@ export function mountTopo(root: HTMLElement) {
   let showResult = false;
   let msg = '', msgLevel: 'ok' | 'warn' | 'error' = 'ok';
   let lastModel: unknown = null;
+  /** Automatische Vorschläge (erst beim ersten Bedarf berechnet) und der gewählte */
+  let proposals: Proposal[] | null = null, chosen = -1;
+  /** Unterlegscheiben-Ringe des gewählten Vorschlags; fallen weg, sobald von Hand markiert wird */
+  let rings: { fixed: Proposal['fixedRings']; load: Proposal['loadRings'] } | null = null;
 
   root.innerHTML = `
     <div class="toolbar">
@@ -139,6 +144,7 @@ export function mountTopo(root: HTMLElement) {
     nb = nrm = null;
     tag = new Uint16Array(mesh ? mesh.indices.length / 3 : 0);
     loads = [{ id: 0, newton: 100, dir: 'normal' }]; activeLoad = 0; nextLoad = 1;
+    proposals = null; chosen = -1; rings = null;
     result = null; showResult = false;
     say('');
   }
@@ -157,6 +163,7 @@ export function mountTopo(root: HTMLElement) {
     const tris = ev.altKey ? [t] : grow(mesh, nb, nrm!, t, pick, deg, radius, pos);
     const v = mode === 'keep' ? KEEP : mode === 'fixed' ? FIXED : mode === 'load' ? LOAD0 + activeLoad : 0;
     for (const x of tris) tag[x] = ev.shiftKey ? 0 : v;
+    rings = null;
     repaint();
     panel();
   });
@@ -209,7 +216,13 @@ export function mountTopo(root: HTMLElement) {
       ${notReady ? '<div class="issue error">Das Modell ist nicht wasserdicht. Bitte erst unter <a href="#repair">Prüfen &amp; Reparieren</a> reparieren – sonst lässt es sich nicht vernetzen.</div>' : ''}
       ${msg ? `<div class="issue ${msgLevel}">${msg}</div>` : ''}
       <h4>1. Markieren</h4>
-      <p class="muted">Modus oben wählen und auf Flächen klicken. <b>Umschalt</b>+Klick entfernt, <b>Alt</b>+Klick wählt nur ein Dreieck.</p>
+      ${proposals === null
+        ? '<button class="btn" id="t-detect">🪄 Flächen automatisch erkennen</button>'
+        : proposals.length
+          ? `<label class="inline"><b>Vorschlag</b><select id="t-auto" style="max-width:100%;min-width:0;flex:1"><option value="-1">– wählen –</option>${proposals.map((p, i) => `<option value="${i}" ${i === chosen ? 'selected' : ''}>${i + 1}. ${esc(p.label)}</option>`).join('')}</select></label>`
+          : '<p class="muted">Keine Bohrungen oder Auflageflächen erkannt – bitte von Hand markieren.</p>'}
+      ${chosen >= 0 && proposals?.[chosen] ? `<p class="muted small">${esc(proposals[chosen].why)} Bohrungen, die weder Lager noch Kraft sind, bleiben erhalten. Bitte Betrag und Richtung der Kraft prüfen.</p>` : ''}
+      <p class="muted">Oder von Hand: Modus oben wählen und auf Flächen klicken. <b>Umschalt</b>+Klick entfernt, <b>Alt</b>+Klick wählt nur ein Dreieck.</p>
       <label class="inline"><b>Auswahl</b><select id="t-pick">
         <option value="angle" ${pick === 'angle' ? 'selected' : ''}>ebene Fläche</option>
         <option value="smooth" ${pick === 'smooth' ? 'selected' : ''}>gewölbte Fläche bis zur Kante (z. B. Bohrung)</option>
@@ -243,12 +256,30 @@ export function mountTopo(root: HTMLElement) {
     bind();
   }
 
+  /** Vorschlag übernehmen: ersetzt alle Markierungen und setzt eine Kraft mit der vorgeschlagenen Richtung. */
+  function applyProposal(i: number) {
+    const p = proposals?.[i];
+    chosen = p ? i : -1;
+    if (p) {
+      tag.fill(0);
+      for (const t of p.keep) tag[t] = KEEP;
+      for (const t of p.fixed) tag[t] = FIXED;
+      loads = [{ id: nextLoad++, newton: loads[0]?.newton ?? 100, dir: p.dir }]; activeLoad = 0;
+      for (const t of p.load) tag[t] = LOAD0;
+      rings = { fixed: p.fixedRings, load: p.loadRings };
+      say(`Vorschlag ${i + 1} übernommen. Markierungen lassen sich wie gewohnt von Hand ändern.`);
+    }
+    repaint(); panel();
+  }
+
   function bind() {
     const on = (s: string, ev: string, f: (el: HTMLInputElement) => void) => root.querySelectorAll<HTMLInputElement>(s).forEach((el) => el.addEventListener(ev, () => f(el)));
+    on('#t-detect', 'click', () => { if (!mesh) return; proposals = propose(mesh); if (proposals.length) applyProposal(0); else panel(); });
+    on('#t-auto', 'change', (el) => applyProposal(+el.value));
     on('#t-pick', 'change', (el) => { pick = el.value as typeof pick; panel(); });
     on('#t-deg', 'change', (el) => { deg = Math.min(89, Math.max(1, +el.value || 15)); });
     on('#t-rad', 'change', (el) => { radius = Math.max(1, +el.value || 6); });
-    on('[data-clear]', 'click', (el) => { const v = el.dataset.clear === 'fixed' ? FIXED : KEEP; tag.forEach((x, i) => { if (x === v) tag[i] = 0; }); repaint(); panel(); });
+    on('[data-clear]', 'click', (el) => { rings = null; const v = el.dataset.clear === 'fixed' ? FIXED : KEEP; tag.forEach((x, i) => { if (x === v) tag[i] = 0; }); repaint(); panel(); });
     on('[data-act]', 'change', (el) => { activeLoad = +el.dataset.act!; mode = 'load'; repaint(); panel(); });
     on('[data-ln]', 'change', (el) => { loads[+el.dataset.ln!].newton = Math.max(1, Math.min(1e6, +el.value || 1)); repaint(); });
     on('[data-ld]', 'change', (el) => { loads[+el.dataset.ld!].dir = el.value as Dir; repaint(); });
@@ -289,7 +320,10 @@ export function mountTopo(root: HTMLElement) {
       loads: loads.map((_l, i) => ({ tris: [] as number[], force: loadVector(i) })),
     };
     tag.forEach((v, t) => { if (v === KEEP) marks.keep.push(t); else if (v === FIXED) marks.fixed.push(t); else if (v >= LOAD0) marks.loads[v - LOAD0].tris.push(t); });
+    // Ringe nur, solange die Markierung des Vorschlags unverändert ist (eine Kraft, Lager/Kraft vorhanden)
+    const withRings = rings && loads.length === 1 && marks.fixed.length && marks.loads[0].tris.length;
     marks.loads = marks.loads.filter((l) => l.tris.length);
+    if (withRings) { Object.assign(marks, { fixedRings: rings!.fixed }); Object.assign(marks.loads[0], { rings: rings!.load }); }
     result = null; showResult = false;
     say('');
     try {
