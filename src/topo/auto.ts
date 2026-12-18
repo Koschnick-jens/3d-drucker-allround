@@ -399,6 +399,7 @@ export function propose(m: IndexedMesh, feats = findFeatures(m)): Proposal[] {
     if (ends.length >= 2) as = ends;
   }
   const holeTris = feats.filter((f) => f.kind === 'hole').flatMap((f) => f.tris);
+  const holeSet = new Set(holeTris);
   const contact = (a: Anchor): number[] => a.features.flatMap((f) => f.tris);
   /** Anlagefläche wie eine Unterlegscheibe an beiden Bohrungsmündungen (Radius bis 2,2 × r). Der Server markiert dort
    *  die Elementflächen selbst – unabhängig davon, wie grob die STL-Dreiecke sind. Verteilt Lager und Kraft, sonst gibt es
@@ -414,6 +415,19 @@ export function propose(m: IndexedMesh, feats = findFeatures(m)): Proposal[] {
     // Erhalten: übrige Bohrungen (Passungen). Ganze Auflageflächen nicht – eine geschützte Haut führt zu hohlen „Sandwich“-Ergebnissen;
     // die Lager- und Kraftflächen samt einer Schicht darunter schützt der Server ohnehin.
     const keep = holeTris.filter((t) => !used.has(t));
+    // Lochbild mit mehreren Bohrungen: die Anlagefläche, die von der Last wegzeigt, bleibt als Grundplatte erhalten.
+    // Sonst bleiben Bohrungen, die keine Last tragen, als lose Inseln stehen. Nur eine Seite – zwei geschützte
+    // Häute ergeben ein hohles „Sandwich“.
+    if (L.kind === 'holes' && L.features.length >= 2) {
+      const l = sub(K.center, L.center);
+      let best: Feature | null = null;
+      for (const f of feats) {
+        if (f.kind !== 'plane' || Math.abs(dot(f.axis, L.axis)) < 0.97 || dot(f.axis, l) >= 0) continue;
+        const touches = L.features.some((h) => f.tris.some((t) => { for (let k = 0; k < 3; k++) { const u = g.nb[t * 3 + k]; if (u >= 0 && holeSet.has(u) && h.tris.includes(u)) return true; } return false; }));
+        if (touches && (!best || f.area > best.area)) best = f;
+      }
+      if (best) for (const t of best.tris) if (!used.has(t)) keep.push(t);
+    }
     const s = score(L, K, g.diag);
     loadDirs(L, K).forEach((dir, i) => pairs.push({
       label: `Lager: ${describe(L, g.lo, g.hi)} · Kraft: ${describe(K, g.lo, g.hi)}, ${DIRTXT[dir]}`,

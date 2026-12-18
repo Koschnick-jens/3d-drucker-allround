@@ -221,7 +221,7 @@ export function mountTopo(root: HTMLElement) {
         : proposals.length
           ? `<label class="inline"><b>Vorschlag</b><select id="t-auto" style="max-width:100%;min-width:0;flex:1"><option value="-1">– wählen –</option>${proposals.map((p, i) => `<option value="${i}" ${i === chosen ? 'selected' : ''}>${i + 1}. ${esc(p.label)}</option>`).join('')}</select></label>`
           : '<p class="muted">Keine Bohrungen oder Auflageflächen erkannt – bitte von Hand markieren.</p>'}
-      ${chosen >= 0 && proposals?.[chosen] ? `<p class="muted small">${esc(proposals[chosen].why)} Bohrungen, die weder Lager noch Kraft sind, bleiben erhalten. Bitte Betrag und Richtung der Kraft prüfen.</p>` : ''}
+      ${chosen >= 0 && proposals?.[chosen] ? `<p class="muted small">${esc(proposals[chosen].why)} Bohrungen, die weder Lager noch Kraft sind, bleiben erhalten.</p><p class="muted small"><b>Automatischer Vorschlag, kein geprüftes Ergebnis.</b> Lager, Kraft, Richtung und Betrag bitte selbst kontrollieren. Teile nicht ohne eigene Prüfung für sicherheitsrelevante Zwecke verwenden.</p>` : ''}
       <p class="muted">Oder von Hand: Modus oben wählen und auf Flächen klicken. <b>Umschalt</b>+Klick entfernt, <b>Alt</b>+Klick wählt nur ein Dreieck.</p>
       <label class="inline"><b>Auswahl</b><select id="t-pick">
         <option value="angle" ${pick === 'angle' ? 'selected' : ''}>ebene Fläche</option>
