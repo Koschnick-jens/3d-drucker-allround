@@ -4,7 +4,7 @@
 # Dann (Mac-Terminal):  bash ~/3d-tools/koschiprint/scripts/deploy-koschi.sh
 # Spielt dist/ ein (index.html, assets/, .htaccess, THIRD-PARTY-NOTICES.txt, anleitung.html, kiri/ …).
 # Nur der Ordner koschiprint wird beschrieben, nichts wird gelöscht; die alte Fassung wird vorher als
-# koschiprint.bak-<Zeit> gesichert. Die Karte „KoschiPrint“ in projects.json bekommt die neue Version
+# koschiprint.bak-<Zeit> gesichert. Es bleiben nur die letzten drei Sicherungen. Die Karte „KoschiPrint“ in projects.json bekommt die neue Version
 # und das Vorschaubild (screenshots/koschiprint.jpg).
 set -euo pipefail
 SRC="${KOSCHIPRINT_DIST:-$HOME/3d-tools/koschiprint/dist}"
@@ -25,6 +25,8 @@ ssh $HOST "if [ -d $WEB/koschiprint ]; then cp -a $WEB/koschiprint $WEB/koschipr
 # tar überträgt auch die versteckte .htaccess; löscht nichts auf dem Server
 tar -C "$SRC" -czf - . | ssh $HOST "tar -xzf - -C $WEB/koschiprint && chmod -R a+rX $WEB/koschiprint"
 echo "✓ hochgeladen nach $WEB/koschiprint"
+# Nur die letzten drei Sicherungen behalten
+ssh $HOST "cd $WEB && ls -1d koschiprint.bak-* 2>/dev/null | sort | head -n -3 | while read d; do rm -rf -- \"\$d\" && echo \"alte Sicherung gelöscht: \$d\"; done"
 
 if [ -f "$SRC/preview.jpg" ]; then
   PREV="$(mktemp -d)/koschiprint.jpg"
