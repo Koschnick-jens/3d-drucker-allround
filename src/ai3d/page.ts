@@ -1,4 +1,5 @@
-/** KI: Bild & Text zu 3D – kostenlose Hugging-Face-Spaces mit Anleitung und Bezahl-Dienste im Überblick. */
+/** KI: Bild & Text zu 3D – TripoSR direkt im Browser, kostenlose Hugging-Face-Spaces mit Anleitung und Bezahl-Dienste im Überblick. */
+import { mountBrowserAi } from './browser';
 interface Space { name: string; what: string; by: string; license: string; url: string; input: 'Bild' | 'Text'; note?: string }
 interface Paid { name: string; what: string; free: string; paid: string; license: string; url: string }
 
@@ -20,17 +21,23 @@ const PAID: Paid[] = [
   { name: '3D AI Studio', what: 'Sammelt mehrere Modelle (u. a. TRELLIS, Rodin) unter einer Oberfläche.', free: 'Gratis-Credits jeden Monat', paid: 'Basic ca. 19 $/Monat, 1.000 Credits', license: 'beim Anbieter prüfen', url: 'https://www.3daistudio.com/' },
 ];
 
-export function mountAi3d(root: HTMLElement) {
-  let tab: 'free' | 'paid' = 'free';
-  const render = () => {
-    root.innerHTML = `<div class="scroll"><div class="wrap wide">
+export function mountAi3d(root: HTMLElement, open?: (f: File) => void) {
+  let tab: 'browser' | 'free' | 'paid' = 'browser';
+  root.innerHTML = `<div class="scroll"><div class="wrap wide">
       <h2>🤖 KI: Bild & Text zu 3D</h2>
-      <p class="muted">Fotos oder Beschreibungen in 3D-Modelle verwandeln. Das Ergebnis (GLB) lädst du danach in <a href="#repair">Prüfen & Reparieren</a> – dort wird es wasserdicht gemacht und als 3MF für den Slicer gespeichert.</p>
-      <div class="seg tabs"><button data-tab="free" class="${tab === 'free' ? 'on' : ''}">Kostenlos testen</button><button data-tab="paid" class="${tab === 'paid' ? 'on' : ''}">Bezahl-Dienste</button></div>
-      ${tab === 'free' ? free() : paid()}
+      <p class="muted">Fotos oder Beschreibungen in 3D-Modelle verwandeln. „Im Browser“ rechnet TripoSR direkt auf deinem Rechner – das Foto verlässt ihn nicht. Ergebnisse aus den Spaces (GLB) lädst du in <a href="#repair">Prüfen & Reparieren</a>.</p>
+      <div class="seg tabs"><button data-tab="browser">Im Browser (TripoSR)</button><button data-tab="free">Kostenlose Spaces</button><button data-tab="paid">Bezahl-Dienste</button></div>
+      <div id="ai-browser"></div><div id="ai-body"></div>
     </div></div>`;
-    root.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => (b.onclick = () => { tab = b.dataset.tab as typeof tab; render(); }));
+  const body = root.querySelector('#ai-body') as HTMLElement, br = root.querySelector('#ai-browser') as HTMLElement;
+  const browser = mountBrowserAi(br, open);
+  const render = () => {
+    root.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+    br.hidden = tab !== 'browser';
+    body.innerHTML = tab === 'free' ? free() : tab === 'paid' ? paid() : '';
+    if (tab === 'browser') browser.refresh();
   };
+  root.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => (b.onclick = () => { tab = b.dataset.tab as typeof tab; render(); }));
 
   const free = () => `
     <div class="kgrid">
@@ -79,5 +86,5 @@ export function mountAi3d(root: HTMLElement) {
     <div class="issue warn" style="margin-top:14px">Bei Gratis-Plänen gehören die Modelle oft nicht dir allein (öffentlich, nur nicht-kommerziell oder mit Namensnennung). Für Verkauf oder MakerWorld-Uploads die Lizenz prüfen.</div>`;
 
   render();
-  return { refresh: () => {} };
+  return { refresh: () => { if (tab === 'browser') browser.refresh(); } };
 }

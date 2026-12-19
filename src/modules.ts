@@ -8,6 +8,7 @@ export const MODULES: AppModule[] = [
   { id: 'support', title: 'Stützen optimieren', icon: '🌲', ready: true, desc: 'Überhang-Analyse und leicht lösbare Stützen.', plan: ['Baum- vs. Normalstützen je Geometrie', 'Z-Abstand und Interface je Filament', 'Support-Blocker/-Enforcer in die 3MF schreiben'] },
   { id: 'infill', title: 'Infill je Bereich', icon: '🧱', ready: true, desc: 'Bereiche markieren und Infill-Muster und Dichte je Bereich festlegen.', plan: ['Automatische Erkennung von Schraubenlöchern und Lastpfaden', 'Modifier-Volumen mit eigenem Infill', 'Export für Bambu Studio und OrcaSlicer'] },
   { id: 'connect', title: 'Verbindungen einsetzen', icon: '🔗', ready: true, desc: 'Magnet-Taschen, Gewindeeinsätze, Passstifte, Schwalbenschwanz, Schnapphaken und Bajonett ins eigene Modell setzen oder Modell mit Passstiften teilen.', plan: [] },
+  { id: 'reverse', title: 'Reverse Engineering', icon: '📐', ready: true, desc: 'Grundformen im Netz erkennen (Ebenen, Bohrungen, Zylinder, Kegel, Kugeln) mit Maßen und als STEP für CAD-Programme exportieren.', plan: [] },
   { id: 'lamp', title: 'Lampenbau', icon: '💡', ready: true, desc: 'Aus einer Figur eine Lampe machen: Fassung oder LEDs setzen, Platz und Wärme prüfen, Schalter, ESP32-Steuerung und Bodenplatte.', plan: [] },
   { id: 'lampgen', title: 'Lampen-Designer', icon: '🏮', ready: true, desc: 'Lampen per Text oder Regler erzeugen: Spirale, Wellen, Faltpapier, Low-Poly, Waben, Voronoi, Mond, Pilz – mit Fassungshalter, Sockel, Bodenplatte und Bauhilfe.', plan: [] },
   { id: 'litho', title: 'Lithophane-Maker', icon: '🖼️', ready: true, desc: 'Fotos als Lichtbilder: Platte, Herz, Leuchtrahmen, Zylinder/Prisma, Würfel aus 4 Platten, Kugel/Mond – mit Lichtsockel (Bambu Kit 001, E14, Teelicht, LED-Streifen).', plan: [] },
@@ -25,7 +26,7 @@ export const MODULES: AppModule[] = [
 
 /** Menügruppen in Anzeigereihenfolge (jede Modul-ID genau einmal) */
 export const MENU_GROUPS: { title: string; ids: string[] }[] = [
-  { title: 'Modell vorbereiten', ids: ['repair', 'edit', 'purpose', 'topo', 'support', 'infill', 'connect'] },
+  { title: 'Modell vorbereiten', ids: ['repair', 'edit', 'purpose', 'topo', 'support', 'infill', 'connect', 'reverse'] },
   { title: 'Lampen & Licht', ids: ['lamp', 'lampgen', 'litho', 'shadow'] },
   { title: 'Erzeugen', ids: ['relief', 'generator', 'ai3d'] },
   { title: 'Drucken', ids: ['slice', 'filament', 'library'] },

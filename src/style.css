@@ -179,3 +179,11 @@ input.txt.lsearch { width:260px; } .btn.sm { padding:3px 8px; font-size:12px; } 
 .tgroup { margin:20px 0 8px; color:var(--muted); text-transform:uppercase; font-size:12px; letter-spacing:.04em; }
 textarea.txt { width:100%; background:#262c34; color:var(--text); border:1px solid #343c46; border-radius:6px; padding:6px 8px; font:inherit; box-sizing:border-box; }
 .steps-list { padding-left:20px; } .steps-list li { margin:8px 0; line-height:1.45; }
+/* Reverse Engineering */
+#page-reverse .kv { display:flex; justify-content:space-between; gap:10px; margin:3px 0; font-size:13px; } #page-reverse .kv span { color:var(--muted); }
+#page-reverse .small { font-size:12px; } #page-reverse .seg { flex-wrap:wrap; margin:6px 0; }
+#page-reverse .legend i { display:inline-block; width:10px; height:10px; border-radius:50%; }
+.r-list { list-style:none; padding:0; margin:6px 0; max-height:46vh; overflow:auto; }
+.r-list li { display:flex; gap:8px; align-items:flex-start; padding:5px 6px; border-radius:6px; cursor:pointer; font-size:13px; }
+.r-list li:hover { background:#262c34; } .r-list li.active { background:#2c3540; outline:1px solid var(--acc); }
+.r-list li i { flex:none; width:12px; height:12px; border-radius:3px; margin-top:3px; } .r-list small { color:var(--muted); }
