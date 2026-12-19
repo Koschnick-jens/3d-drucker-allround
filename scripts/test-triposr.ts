@@ -28,6 +28,12 @@ const bb = m.boundingBox(), vol = m.volume(), want = (4 / 3) * Math.PI * 40 ** 3
 ok(m.status() === 'NoError' && Math.abs(bb.max[2] - 80) < 0.01 && Math.abs(bb.min[2]) < 0.01, 'steht auf z = 0, 80 mm hoch');
 ok(Math.abs(vol / want - 1) < 0.03, `Kugelvolumen ${(vol / 1000).toFixed(1)} cm³ ≈ ${(want / 1000).toFixed(1)} cm³`);
 
+// 2b) Hohlkugel (Kern leer) wird massiv
+const d2 = new Float32Array(d.length);
+for (let i = 0; i < d2.length; i++) { const r = Math.hypot(pts[i * 3], pts[i * 3 + 1], pts[i * 3 + 2]); d2[i] = r < 0.5 && r > 0.3 ? 40 : 0; }
+const m2 = meshFromDensity(w, d2, res, { height: 80 });
+ok(Math.abs(m2.volume() / want - 1) < 0.03, 'Hohlraum im Kern gefüllt');
+
 // 3) Hintergrund und Rahmen: rotes Quadrat 40×20 auf weißem 100×100
 const W = 100, H = 100, rgba = new Uint8ClampedArray(W * H * 4).fill(255);
 for (let y = 40; y < 60; y++) for (let x = 30; x < 70; x++) { const i = (y * W + x) * 4; rgba[i] = 200; rgba[i + 1] = 20; rgba[i + 2] = 20; }

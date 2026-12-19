@@ -8,6 +8,7 @@
  */
 import type { ManifoldToplevel, Manifold } from 'manifold-3d';
 import type { IndexedMesh } from '../mesh/types';
+import { buildEdges, components } from '../mesh/analyze';
 
 export const TRIPOSR_BASE = 'https://huggingface.co/cgb/triposr-onnx-webgpu/resolve/main/';
 export const TRIPOSR_MB = 485;
@@ -129,6 +130,7 @@ export async function densityGrid(tri: Float32Array, res: number, decode: (feat:
  */
 export function meshFromDensity(w: ManifoldToplevel, dens: Float32Array, res: number, opts: { height: number; threshold?: number; turn?: number[] }): Manifold {
   const m = res + 1, step = (2 * RADIUS) / res, th = opts.threshold ?? THRESHOLD;
+  dens = fillVoids(dens, res, th);
   const val = (x: number, y: number, z: number) => (x < 0 || y < 0 || z < 0 || x > res || y > res || z > res ? 0 : dens[(z * m + y) * m + x]);
   const sdf = (p: number[]) => {
     const gx = (p[0] + RADIUS) / step, gy = (p[1] + RADIUS) / step, gz = (p[2] + RADIUS) / step;
@@ -147,15 +149,38 @@ export function meshFromDensity(w: ManifoldToplevel, dens: Float32Array, res: nu
   man = man.rotate([0, 0, 90]);
   if (opts.turn) man = man.rotate(opts.turn as [number, number, number]);
   const bb = man.boundingBox(), hz = bb.max[2] - bb.min[2], s = opts.height / Math.max(1e-6, hz);
-  man = man.translate([-(bb.min[0] + bb.max[0]) / 2, -(bb.min[1] + bb.max[1]) / 2, -bb.min[2]]).scale(s);
+  man = man.translate([-(bb.min[0] + bb.max[0]) / 2, -(bb.min[1] + bb.max[1]) / 2, -bb.min[2]]).scale(s).simplify(0.02); // Splitterkanten weg (sonst entstehen beim STL-Export Doppelkanten)
   return man;
 }
 
-/** Zum Anzeigen/Exportieren */
+/** Eingeschlossene Hohlräume füllen (TripoSR lässt den Kern oft leer): alles, was von außen nicht erreichbar ist, wird massiv. */
+export function fillVoids(dens: Float32Array, res: number, th: number): Float32Array {
+  const m = res + 1, out = new Float32Array(dens), seen = new Uint8Array(dens.length), st = new Int32Array(dens.length);
+  let top = 0;
+  const push = (i: number) => { if (!seen[i] && dens[i] < th) { seen[i] = 1; st[top++] = i; } };
+  for (let z = 0; z < m; z++) for (let y = 0; y < m; y++) for (let x = 0; x < m; x++) if (x === 0 || y === 0 || z === 0 || x === res || y === res || z === res) push((z * m + y) * m + x);
+  while (top) {
+    const i = st[--top], x = i % m, y = ((i / m) | 0) % m, z = (i / (m * m)) | 0;
+    if (x > 0) push(i - 1); if (x < res) push(i + 1); if (y > 0) push(i - m); if (y < res) push(i + m); if (z > 0) push(i - m * m); if (z < res) push(i + m * m);
+  }
+  for (let i = 0; i < out.length; i++) if (!seen[i] && out[i] < th) out[i] = th + 10;
+  return out;
+}
+
+/** Zum Anzeigen/Exportieren. Innere Schalen (Hohlräume, nach innen gedreht) werden weggelassen → massiver Körper. */
 export function indexed(m: Manifold): IndexedMesh {
   const mesh = m.getMesh(), np = mesh.numProp, nv = mesh.numVert, pos = new Float32Array(nv * 3);
   for (let i = 0; i < nv; i++) for (let k = 0; k < 3; k++) pos[i * 3 + k] = mesh.vertProperties[i * np + k];
-  return { positions: pos, indices: new Uint32Array(mesh.triVerts) };
+  const I = new Uint32Array(mesh.triVerts), nt = I.length / 3;
+  const comp = components(nt, buildEdges(I)), vol = new Float64Array(nt ? comp.reduce((a, b) => (b > a ? b : a), 0) + 1 : 0);
+  for (let t = 0; t < nt; t++) {
+    const a = I[t * 3] * 3, b = I[t * 3 + 1] * 3, c = I[t * 3 + 2] * 3;
+    vol[comp[t]] += (pos[a] * (pos[b + 1] * pos[c + 2] - pos[b + 2] * pos[c + 1]) - pos[a + 1] * (pos[b] * pos[c + 2] - pos[b + 2] * pos[c]) + pos[a + 2] * (pos[b] * pos[c + 1] - pos[b + 1] * pos[c])) / 6;
+  }
+  if (!vol.some((v) => v < 0)) return { positions: pos, indices: I };
+  const keep: number[] = [];
+  for (let t = 0; t < nt; t++) if (vol[comp[t]] > 0) keep.push(I[t * 3], I[t * 3 + 1], I[t * 3 + 2]);
+  return { positions: pos, indices: new Uint32Array(keep) };
 }
 
 // ---------- Modelle laden (einmal herunterladen, dann im Browser-Cache) ----------
