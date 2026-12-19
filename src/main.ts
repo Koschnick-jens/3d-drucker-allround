@@ -71,6 +71,7 @@ const LOADERS: Record<string, Loader> = {
   relief: (r) => import('./relief/page').then((m) => m.mountRelief(r)),
   edit: (r) => import('./edit/page').then((m) => m.mountEdit(r)),
   topo: (r) => import('./topo/page').then((m) => m.mountTopo(r)),
+  reverse: (r) => import('./reverse/page').then((m) => m.mountReverse(r)),
   library: (r) => import('./library/page').then((m) => m.mountLibrary(r, (f) => { location.hash = '#repair'; loadFile(f); })),
   ai3d: (r) => import('./ai3d/page').then((m) => m.mountAi3d(r, (f) => { location.hash = '#repair'; loadFile(f); })),
   tools: (r) => import('./tools/page').then((m) => { m.mountTools(r); return {}; }),
@@ -118,7 +119,7 @@ const printer = () => store.printer;
 printerSel.onchange = () => { store.setPrinter(printerSel.value); viewer.setPlate(printer().volume); renderPanel(); };
 viewer.setPlate(printer().volume);
 // Seiten, die mit dem gemeinsamen Modell arbeiten, zeichnen sich bei Änderungen neu
-const MODEL_PAGES = ['purpose', 'support', 'infill', 'lamp', 'edit', 'topo', 'connect', 'slice'];
+const MODEL_PAGES = ['purpose', 'support', 'infill', 'lamp', 'edit', 'topo', 'connect', 'slice', 'reverse'];
 let lastModel = store.model;
 store.on(() => {
   const changed = store.model !== lastModel; lastModel = store.model;

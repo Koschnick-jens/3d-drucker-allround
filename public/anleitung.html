@@ -2,24 +2,14 @@
 <html xmlns="http://www.w3.org/1999/xhtml" lang="de" xml:lang="de">
 <head>
   <meta charset="utf-8" />
-  <meta name="generator" content="pandoc 3.14" />
+  <meta name="generator" content="pandoc" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
-  <title>KoschiPrint – Anleitung</title>
+  <title>KoschiPrint ��� Anleitung</title>
   <style>
-
+code{white-space: pre-wrap;}
 span.smallcaps{font-variant: small-caps;}
-em, em em em, em em em em em {
-font-style: italic;
-}
-em em, em em em em {
-font-style: normal;
-}
-div.columns{display: flex; gap: 1.5em;}
-div.column{flex: auto;}
-@media screen {
-div.columns{gap: min(4vw, 1.5em);}
-div.column{overflow-x: auto;}
-}
+div.columns{display: flex; gap: min(4vw, 1.5em);}
+div.column{flex: auto; overflow-x: auto;}
 div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
 
 ul.task-list[class]{list-style: none;}
@@ -29,27 +19,8 @@ width: 0.8em;
 margin: 0 0.8em 0.2em -1.6em;
 vertical-align: middle;
 }
-@media print {
-html {
-color-scheme: light only;
-}
-html, body, pre, code {
-background-color: transparent;
-}
-body, a, a:visited, blockquote {
-color: black;
-}
-pre, code {
-padding: 0;
-}
-p, h2, h3 {
-orphans: 3;
-widows: 3;
-}
-h2, h3, h4 {
-page-break-after: avoid;
-}
-} </style>
+.display.math{display: block; text-align: center; margin: 0.5rem auto;}
+</style>
   <style type="text/css">body{font-family:-apple-system,Helvetica,Arial,sans-serif;max-width:820px;margin:auto;color:#1d2127;line-height:1.5;font-size:11pt}
 h1{color:#2f8f5b;border-bottom:3px solid #2f8f5b;padding-bottom:6px}
 h2{color:#2f8f5b;margin-top:28px;page-break-after:avoid}
@@ -62,7 +33,7 @@ li{margin:2px 0}
 </head>
 <body>
 <header id="title-block-header">
-<h1 class="title">KoschiPrint – Anleitung</h1>
+<h1 class="title">KoschiPrint ��� Anleitung</h1>
 </header>
 <h1 id="koschiprint-anleitung">KoschiPrint – Anleitung</h1>
 <p>Stand: Version 1.0.41 (Dezember 2026) ·
@@ -229,10 +200,10 @@ Material übrig bleiben soll) wählen.</li>
 (~20–60 min, braucht viel Speicher), <strong>fein</strong> (über 1 h,
 nur kleine Teile). Immer zuerst mit <strong>grob</strong> rechnen. Dann
 <strong>„⚙️ Optimieren“</strong>. Ein
-<strong>Fortschrittsbalken</strong> zeigt Arbeitsschritt, Iteration
-(z. B. „Iteration 26 von ca. 51“), Prozent, Laufzeit und – nach den
-ersten Iterationen – die geschätzte Restzeit. <strong>Abbrechen</strong>
-ist jederzeit möglich.</li>
+<strong>Fortschrittsbalken</strong> zeigt Arbeitsschritt, Iteration (z.
+B. „Iteration 26 von ca. 51“), Prozent, Laufzeit und – nach den ersten
+Iterationen – die geschätzte Restzeit. <strong>Abbrechen</strong> ist
+jederzeit möglich.</li>
 <li>Ergebnis mit <strong>„Vorher / Nachher“</strong> vergleichen, dann
 <strong>STL / 3MF</strong> herunterladen oder <strong>„Für alle Module
 übernehmen“</strong> – dann steht das Ergebnis auch unter <strong>Prüfen
@@ -564,6 +535,29 @@ oder <strong>Herunterladen</strong>. Darunter stehen
 für Schritt (Makros, Bed Mesh, Pressure Advance).</li>
 </ol>
 <hr />
+<h2 id="reverse-engineering">18. 📐 Reverse Engineering</h2>
+<p>Für technische Teile (Halter, Gehäuse, Ersatzteile), die nur als STL
+vorliegen.</p>
+<ul>
+<li><strong>Erkennen:</strong> Die Seite zerlegt die Oberfläche in
+Grundformen – Ebenen, Bohrungen, Zylinder/Rundungen, Kegel/Senkungen und
+Kugeln – und zeigt sie farbig. Bis 400.000 Dreiecke läuft das
+automatisch, darüber auf Knopfdruck.</li>
+<li><strong>Maße:</strong> Die Liste nennt Durchmesser, Länge, Achse und
+Mittelpunkt. Bei Bohrungen steht ein Hinweis wie „Durchgang M3“ oder
+„Gewindeeinsatz M3“. Ein Klick auf eine Fläche im Bild oder in der Liste
+hebt sie hervor.</li>
+<li><strong>Kantenwinkel:</strong> Ab diesem Knick gelten zwei Flächen
+als getrennt (Standard 30°).</li>
+<li><strong>Maßblatt (.md):</strong> alle erkannten Formen mit Maßen als
+Textdatei.</li>
+<li><strong>STEP:</strong> Ebene Flächen werden exakt als Ebenen mit
+geraden Kanten geschrieben, damit man sie in Fusion, FreeCAD oder
+Onshape verschieben und weiterkonstruieren kann. Rundungen bleiben
+facettiert; mit den Maßen aus der Liste lassen sie sich im CAD sauber
+neu setzen. Das Modell muss geschlossen sein (vorher reparieren). Für
+Figuren ist STEP nicht sinnvoll.</li>
+</ul>
 <h2 id="datenschutz-kurz">Datenschutz kurz</h2>
 <ul>
 <li>Alles läuft im Browser; Modelle und Fotos bleiben auf deinem

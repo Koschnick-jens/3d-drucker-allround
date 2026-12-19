@@ -363,6 +363,16 @@ Klipper-Konfiguration für einen vorhandenen oder selbst gebauten Drucker.
 
 ---
 
+## 18. 📐 Reverse Engineering
+
+Für technische Teile (Halter, Gehäuse, Ersatzteile), die nur als STL vorliegen.
+
+- **Erkennen:** Die Seite zerlegt die Oberfläche in Grundformen – Ebenen, Bohrungen, Zylinder/Rundungen, Kegel/Senkungen und Kugeln – und zeigt sie farbig. Bis 400.000 Dreiecke läuft das automatisch, darüber auf Knopfdruck.
+- **Maße:** Die Liste nennt Durchmesser, Länge, Achse und Mittelpunkt. Bei Bohrungen steht ein Hinweis wie „Durchgang M3“ oder „Gewindeeinsatz M3“. Ein Klick auf eine Fläche im Bild oder in der Liste hebt sie hervor.
+- **Kantenwinkel:** Ab diesem Knick gelten zwei Flächen als getrennt (Standard 30°).
+- **Maßblatt (.md):** alle erkannten Formen mit Maßen als Textdatei.
+- **STEP:** Ebene Flächen werden exakt als Ebenen mit geraden Kanten geschrieben, damit man sie in Fusion, FreeCAD oder Onshape verschieben und weiterkonstruieren kann. Rundungen bleiben facettiert; mit den Maßen aus der Liste lassen sie sich im CAD sauber neu setzen. Das Modell muss geschlossen sein (vorher reparieren). Für Figuren ist STEP nicht sinnvoll.
+
 ## Datenschutz kurz
 
 - Alles läuft im Browser; Modelle und Fotos bleiben auf deinem Rechner.
