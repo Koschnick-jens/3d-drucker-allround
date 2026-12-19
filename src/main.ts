@@ -71,6 +71,9 @@ const LOADERS: Record<string, Loader> = {
   relief: (r) => import('./relief/page').then((m) => m.mountRelief(r)),
   edit: (r) => import('./edit/page').then((m) => m.mountEdit(r)),
   topo: (r) => import('./topo/page').then((m) => m.mountTopo(r)),
+  library: (r) => import('./library/page').then((m) => m.mountLibrary(r, (f) => { location.hash = '#repair'; loadFile(f); })),
+  ai3d: (r) => import('./ai3d/page').then((m) => m.mountAi3d(r)),
+  tools: (r) => import('./tools/page').then((m) => { m.mountTools(r); return {}; }),
 };
 const mounted = new Map<string, Promise<Page>>();
 function pageOf(id: string): Promise<Page> {

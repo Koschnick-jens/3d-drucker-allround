@@ -7,6 +7,10 @@ Web-App für koschi-tester.de: Modelle prüfen, reparieren und für den Einsatzz
 - Prüfung: non-manifold edges, offene Kanten/Löcher, umgekehrte Flächen, doppelte/entartete Dreiecke, Shells, Überhänge, Passt-aufs-Bett (P1S, K1 Max, Mars 2, Photon Mono M7)
 - Automatische Reparatur mit [manifold](https://github.com/elalish/manifold) (wasserdichtes Ergebnis, vereinigt überlappende Körper)
 - 3D-Vorschau mit markierten Fehlern, Vorher/Nachher, Export als 3MF oder STL
+- Modell-Bibliothek: Ordner einlesen (STL, OBJ, 3MF, G-Code, Resin, CAD), eigene Datenbank in IndexedDB, Vorschaubilder, Drucker/Material/Druckzeit aus Bambu-/Orca-Dateien, Doppelte per SHA-256, Tags/Notizen/Sterne, sortierte Kopie, JSON-Sicherung (`src/library`, Test: `npx tsx scripts/test-library.ts datei.3mf`)
+- KI: Bild & Text zu 3D (`src/ai3d`): kostenlose Hugging-Face-Spaces mit Anleitung (ohne Hunyuan3D, EU-Lizenz), Bezahl-Dienste im Überblick; GLB-Import (`src/io/glb.ts`)
+- Generatoren neu: Bild → Ausstecher/Stempel/Schild/Schablone (Marching Squares), Farbschicht-Bild (HueForge-Art), Text-Beschreibung → Generator (`src/generator/describe.ts`, Test: `npx tsx scripts/test-describe.ts`)
+- Werkzeuge zum Download: Links auf offizielle Seiten freier Programme (`src/tools`)
 
 ## Entwicklung
 ```bash

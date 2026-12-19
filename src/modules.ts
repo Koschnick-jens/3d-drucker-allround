@@ -14,17 +14,20 @@ export const MODULES: AppModule[] = [
   { id: 'shadow', title: 'Schattenlampen-Designer', icon: '🕯️', ready: true, desc: 'Silhouette → Schablone, die mit einer Punkt-LED ein Schattenbild an die Wand wirft: Zylinder (rundum oder entzerrt auf eine Wand) oder Schatten-Box.', plan: [] },
   { id: 'relief', title: 'Relief-Maker', icon: '🗿', ready: true, desc: 'Reliefs aus Fotos: mit KI-Tiefe, aus der Helligkeit oder als rundes Medaillon mit Öse.', plan: [] },
   { id: 'slice', title: 'Slicen & G-Code', icon: '✂️', ready: true, desc: 'Probe-Slice im Browser (Kiri:Moto) und G-Code-Vorschau.', plan: [] },
+  { id: 'library', title: 'Modell-Bibliothek', icon: '📚', ready: true, desc: 'Ordner einlesen, Vorschaubilder, Drucker/Material/Druckzeit erkennen, Doppelte finden, taggen und sortiert kopieren.', plan: [] },
   { id: 'filament', title: 'Filament-Berater', icon: '🧵', ready: true, desc: 'Empfehlung mit ausführlicher Begründung für FDM und Resin.', plan: ['Temperatur, Festigkeit, Zähigkeit, UV, Kriechen', 'Passend zu P1S und K1 Max (geschlossen)', 'Resin-Typen für Mars 2 und Photon Mono M7'] },
   { id: 'generator', title: 'Generatoren', icon: '✨', ready: true, desc: 'Eigene Teile erzeugen: Boxen, Halter, Zahnräder, Schilder, Kalibrierteile. (Lithophane und Reliefs haben eigene Menüpunkte.)', plan: ['Parametrische Generatoren (JSCAD/Manifold)', 'Später optional KI Text/Bild zu 3D'] },
   { id: 'builder', title: 'Drucker-Baukasten', icon: '🛠️', ready: true, desc: 'Eigenen Drucker zusammenstellen: Bauform, Vorgaben, Komponenten mit Preisen, Teileliste, Klipper.', plan: ['Bauform → Vorgaben → Komponente für Komponente (max. 10 Optionen)', 'Grafische Darstellung und Teileliste mit Bezugsquellen', 'Druckbare Teile und fertige printer.cfg'] },
   { id: 'klipper', title: 'Drucker & Klipper optimieren', icon: '⚙️', ready: true, desc: 'Vorhandenen Drucker wählen, Umbauten planen, Klipper-Config erzeugen.', plan: ['printer.cfg-Generator je Board', 'Input Shaper, Pressure Advance, Bed Mesh, Makros', 'Umbau-Vorschläge (Board, Verstärkungen)'] },
+  { id: 'ai3d', title: 'KI: Bild & Text zu 3D', icon: '🤖', ready: true, desc: 'Kostenlose KI-Generatoren zum Testen (Hugging Face) mit Anleitung, dazu Bezahl-Dienste im Überblick.', plan: [] },
+  { id: 'tools', title: 'Werkzeuge zum Download', icon: '🧰', ready: true, desc: 'Kostenlose Programme für Slicen, Reparieren, Scans und CAD.', plan: [] },
 ];
 
 /** Menügruppen in Anzeigereihenfolge (jede Modul-ID genau einmal) */
 export const MENU_GROUPS: { title: string; ids: string[] }[] = [
   { title: 'Modell vorbereiten', ids: ['repair', 'edit', 'purpose', 'topo', 'support', 'infill', 'connect'] },
   { title: 'Lampen & Licht', ids: ['lamp', 'lampgen', 'litho', 'shadow'] },
-  { title: 'Erzeugen', ids: ['relief', 'generator'] },
-  { title: 'Drucken', ids: ['slice', 'filament'] },
-  { title: 'Drucker', ids: ['builder', 'klipper'] },
+  { title: 'Erzeugen', ids: ['relief', 'generator', 'ai3d'] },
+  { title: 'Drucken', ids: ['slice', 'filament', 'library'] },
+  { title: 'Drucker', ids: ['builder', 'klipper', 'tools'] },
 ];

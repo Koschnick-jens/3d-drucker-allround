@@ -103,3 +103,50 @@ export async function depthMap(img: Blob, onProgress?: (msg: string) => void) {
     return out.depth;
   } catch (e) { depthPipe = null; throw e; }
 }
+
+type P2 = [number, number];
+/**
+ * Konturen einer Maske (1 = innen) per Marching Squares, in mm. Zeile 0 = Bildoberkante.
+ * Ergebnis ist ungerichtet – mit CrossSection.evenOdd() einlesen.
+ */
+export function maskContours(mask: Uint8Array, gw: number, gh: number, pitch: number, mirror = false): P2[][] {
+  const W = gw + 2, H = gh + 2; // Rand aus Nullen, damit alle Konturen geschlossen sind
+  const at = (i: number, j: number) => (i <= 0 || j <= 0 || i > gw || j > gh ? 0 : mask[(j - 1) * gw + (i - 1)]);
+  const hE = (i: number, j: number) => (j * W + i) * 2, vE = (i: number, j: number) => (j * W + i) * 2 + 1;
+  const adj = new Map<number, number[]>();
+  const link = (a: number, b: number) => { (adj.get(a) ?? adj.set(a, []).get(a)!).push(b); (adj.get(b) ?? adj.set(b, []).get(b)!).push(a); };
+  for (let j = 0; j < H - 1; j++) for (let i = 0; i < W - 1; i++) {
+    const c = at(i, j) * 8 + at(i + 1, j) * 4 + at(i + 1, j + 1) * 2 + at(i, j + 1);
+    const T = hE(i, j), R = vE(i + 1, j), B = hE(i, j + 1), L = vE(i, j);
+    switch (c) {
+      case 1: case 14: link(L, B); break;
+      case 2: case 13: link(B, R); break;
+      case 3: case 12: link(L, R); break;
+      case 4: case 11: link(T, R); break;
+      case 6: case 9: link(T, B); break;
+      case 7: case 8: link(T, L); break;
+      case 5: link(T, R); link(L, B); break;
+      case 10: link(T, L); link(B, R); break;
+    }
+  }
+  const pt = (e: number): P2 => {
+    const k = e >> 1, i = k % W, j = Math.floor(k / W);
+    const x = (e & 1 ? i : i + 0.5) - 1, y = (e & 1 ? j + 0.5 : j) - 1;
+    return [(mirror ? gw - 1 - x : x) * pitch, (gh - 1 - y) * pitch];
+  };
+  const seen = new Set<number>(), loops: P2[][] = [];
+  for (const start of adj.keys()) {
+    if (seen.has(start)) continue;
+    const loop: P2[] = [];
+    let prev = -1, cur = start;
+    while (!seen.has(cur)) {
+      seen.add(cur); loop.push(pt(cur));
+      const nb = adj.get(cur)!;
+      const next = nb[0] !== prev ? nb[0] : nb[1];
+      prev = cur; cur = next;
+      if (cur === undefined) break;
+    }
+    if (loop.length > 2) loops.push(loop);
+  }
+  return loops;
+}
