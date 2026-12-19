@@ -1,6 +1,7 @@
 import { GENS, setFontSource, type Gen, type ImgInput } from './parts';
 import { sampleImage } from './sample';
 import { depthMap } from './image3d';
+import { describe } from './describe';
 import fontUrl from '@fontsource/roboto/files/roboto-latin-700-normal.woff?url';
 
 setFontSource(() => fetch(fontUrl).then((r) => r.arrayBuffer()));
@@ -32,6 +33,7 @@ export function mountGenerator(root: HTMLElement, o: GenPageOpts = {}) {
   let seq = 0;
   let img: ImgInput | null = null;
   let imgUrl = '';
+  let descMsg: { ok: boolean; text: string } | null = null;
 
   // Gruppen (nur wenn die Generatoren welche haben): Auswahlfeld + Knöpfe der gewählten Gruppe
   const groups = [...new Set(list.map((g) => g.group).filter((g): g is string => !!g))];
@@ -43,6 +45,7 @@ export function mountGenerator(root: HTMLElement, o: GenPageOpts = {}) {
       <span class="spacer"></span>
       <button id="${P}-stl" class="btn" disabled>STL</button><button id="${P}-3mf" class="btn primary" disabled>3MF herunterladen</button>
     </div>
+    ${P === 'g' ? `<div class="toolbar"><label style="flex:1"><span style="white-space:nowrap">✍️ Beschreiben</span><input id="g-desc" class="txt" placeholder="z. B. Box 80x50x30 Wand 2 · Zahnrad Modul 1,5 mit 30 Zähnen · Schild &quot;Werkstatt&quot; 120x40 · Ausstecher 70 mm"></label><button id="g-go" class="btn">Erzeugen</button></div>` : ''}
     <div class="work">
       <div id="${P}-viewer" class="viewer"><div id="${P}-busy" class="busy" hidden><div class="spinner"></div><span id="${P}-busy-msg">Erzeuge Modell …</span></div></div>
       <div id="${P}-panel" class="panel"></div>
@@ -85,7 +88,7 @@ export function mountGenerator(root: HTMLElement, o: GenPageOpts = {}) {
   function panel() {
     root.querySelectorAll<HTMLButtonElement>('[data-gen]').forEach((b) => b.classList.toggle('on', b.dataset.gen === gen.id));
     if (gen.group) showGroup(gen.group);
-    q('#'+P+'-panel').innerHTML = `<h3>${gen.icon} ${gen.name}</h3><p class="muted">${gen.desc}</p>
+    q('#'+P+'-panel').innerHTML = `${descMsg ? `<div class="issue ${descMsg.ok ? 'ok' : 'warn'}">${esc(descMsg.text)}</div>` : ''}<h3>${gen.icon} ${gen.name}</h3><p class="muted">${gen.desc}</p>
       ${gen.image ? `<div class="btnrow"><label class="btn">${img ? 'Anderes Bild' : '📷 Bild wählen'}<input type="file" id="${P}-img" accept="image/*" hidden></label>${o.sample ? `<button class="btn" id="${P}-sample">🧪 Beispielbild</button>` : ''}</div>${imgUrl ? `<img class="thumb" src="${imgUrl}" alt="">` : ''}
         ${gen.imgHint ? `<p class="muted">${gen.imgHint}</p>` : ''}
         ${gen.image === 'relief' ? '<p class="muted">Beim ersten Mal lädt der Browser das KI-Modell (ca. 25–100 MB) von Hugging Face; danach liegt es im Cache. Das Foto bleibt auf deinem Rechner.</p>' : ''}` : ''}
@@ -123,7 +126,25 @@ export function mountGenerator(root: HTMLElement, o: GenPageOpts = {}) {
     q('#'+P+'-reset').onclick = () => { delete vals[gen.id]; delete texts[gen.id]; panel(); build(); };
   }
 
-  root.querySelectorAll<HTMLButtonElement>('[data-gen]').forEach((b) => (b.onclick = () => { gen = list.find((g) => g.id === b.dataset.gen)!; info = ''; panel(); build(); }));
+  root.querySelectorAll<HTMLButtonElement>('[data-gen]').forEach((b) => (b.onclick = () => { gen = list.find((g) => g.id === b.dataset.gen)!; info = ''; descMsg = null; panel(); build(); }));
+  const runDesc = () => {
+    const r = describe(q<HTMLInputElement>('#g-desc').value);
+    if ('error' in r) { descMsg = { ok: false, text: r.error }; panel(); return; }
+    // Lithophane und Relief haben eigene Seiten
+    if (r.gen === 'litho' || r.gen === 'relief') { location.hash = '#' + r.gen; return; }
+    const g = list.find((x) => x.id === r.gen);
+    if (!g) { descMsg = { ok: false, text: 'Nicht erkannt.' }; panel(); return; }
+    gen = g;
+    const clamped = Object.fromEntries(Object.entries(r.params).filter(([k]) => gen.params.some((x) => x.key === k)).map(([k, v]) => { const x = gen.params.find((y) => y.key === k)!; return [k, Math.min(x.max, Math.max(x.min, v))]; }));
+    vals[gen.id] = { ...Object.fromEntries(gen.params.map((x) => [x.key, x.def])), ...clamped };
+    if (r.texts) texts[gen.id] = { ...Object.fromEntries((gen.text ?? []).map((x) => [x.key, x.def])), ...r.texts };
+    descMsg = { ok: true, text: 'Erkannt: ' + r.summary + ' – Werte unten feinjustieren.' };
+    info = ''; panel(); build();
+  };
+  if (P === 'g') {
+    q('#g-go').onclick = runDesc;
+    q<HTMLInputElement>('#g-desc').onkeydown = (e) => { if (e.key === 'Enter') runDesc(); };
+  }
   const gsel = root.querySelector<HTMLSelectElement>('#' + P + '-grp');
   if (gsel) gsel.onchange = () => { showGroup(gsel.value); const first = list.find((g) => g.group === gsel.value); if (first && first.id !== gen.id) { gen = first; info = ''; panel(); build(); } };
   const fname = () => `${P === 'g' ? '' : P + '-'}${gen.id}-${Object.values(p()).slice(0, 3).join('x')}`;
